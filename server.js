@@ -8,5 +8,7 @@ if (!(major === 22 && minor >= 20) && !(major === 24 && minor >= 8) && major < 2
 }
 // Node prints notices about its built-in database and TypeScript on every start. They are not useful here.
 process.removeAllListeners('warning');
-process.on('warning', w => { if (w.name !== 'ExperimentalWarning') console.warn(w); });
+process.on('warning', w => {
+  if (w.name !== 'ExperimentalWarning') console.warn(w);
+});
 import('./server.ts');

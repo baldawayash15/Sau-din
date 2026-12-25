@@ -1,0 +1,6 @@
+{
+  // This project is formatted with oxfmt. It needs the Oxc extension (oxc.oxc-vscode).
+  "editor.defaultFormatter": "oxc.oxc-vscode",
+  "editor.formatOnSave": true,
+  "editor.formatOnSaveMode": "file"
+}

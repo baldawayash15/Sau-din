@@ -33,12 +33,17 @@ function monthsDue(start: string, day: string) {
   return n;
 }
 // Months that have begun by `day`. Returning the money part-way through a month costs that whole month.
-const monthsBegun = (start: string, day: string) => { const n = monthsDue(start, day); return Math.max(1, addMonths(start, n) === day ? n : n + 1); };
-const closingInterest = (loan: Pick<LoanView, 'start_date' | 'monthly' | 'interest_got'>, day: string) => Math.max(0, monthsBegun(loan.start_date, day) * loan.monthly - loan.interest_got);
+const monthsBegun = (start: string, day: string) => {
+  const n = monthsDue(start, day);
+  return Math.max(1, addMonths(start, n) === day ? n : n + 1);
+};
+const closingInterest = (loan: Pick<LoanView, 'start_date' | 'monthly' | 'interest_got'>, day: string) =>
+  Math.max(0, monthsBegun(loan.start_date, day) * loan.monthly - loan.interest_got);
 
 // Monthly loan: interest every month, and the whole loan amount back at the end.
 function monthlyPosition(loan: LoanView, paidToday: number, day: string): Position {
-  const open = loan.status === 'active', got = loan.interest_got;
+  const open = loan.status === 'active',
+    got = loan.interest_got;
   const due = monthsDue(loan.start_date, day) * loan.monthly;
   const dueBefore = monthsDue(loan.start_date, addDays(day, -1)) * loan.monthly;
   const interestDue = open ? Math.max(0, due - got) : 0;
@@ -46,8 +51,7 @@ function monthlyPosition(loan: LoanView, paidToday: number, day: string): Positi
     day_no: daysBetween(loan.start_date, day),
     balance: open ? loan.principal + interestDue : 0,
     paid_today: paidToday,
-    due_today: open ? (due > dueBefore ? Math.max(0, Math.min(loan.monthly, due - (got - paidToday))) : 0)
-      : loan.status === 'closed' ? paidToday : 0,
+    due_today: open ? (due > dueBefore ? Math.max(0, Math.min(loan.monthly, due - (got - paidToday))) : 0) : loan.status === 'closed' ? paidToday : 0,
     behind: open ? Math.max(0, dueBefore - got) : 0,
     interest_due: interestDue,
     next_due: open ? addMonths(loan.start_date, Math.floor(got / loan.monthly) + 1) : null,
@@ -69,8 +73,7 @@ function position(loan: LoanView, paidToday: number, day: string): Position {
     day_no: dayNo,
     balance,
     paid_today: paidToday,
-    due_today: loan.status !== 'cancelled' && inTerm
-      ? Math.max(0, Math.min(loan.daily, expectedBy(dayNo) - paidBefore)) : 0,
+    due_today: loan.status !== 'cancelled' && inTerm ? Math.max(0, Math.min(loan.daily, expectedBy(dayNo) - paidBefore)) : 0,
     behind: open ? Math.max(0, expectedBy(dayNo - 1) - loan.paid) : 0,
     term_over: open && dayNo > loan.days,
     ends_on: addDays(loan.start_date, loan.days),

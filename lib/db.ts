@@ -182,7 +182,8 @@ function upgrade(db: DatabaseSync, dir: string) {
       ALTER TABLE collections ADD COLUMN closes INTEGER NOT NULL DEFAULT 0;
       INSERT INTO plans (total, principal, days, kind, monthly) VALUES (10000000, 10000000, 0, 'monthly', 1000000);`);
     const after = count('loans');
-    if (before.n !== after.n || before.s !== after.s || db.prepare('PRAGMA foreign_key_check').get()) throw new Error('The records did not match after the update.');
+    if (before.n !== after.n || before.s !== after.s || db.prepare('PRAGMA foreign_key_check').get())
+      throw new Error('The records did not match after the update.');
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
@@ -202,7 +203,9 @@ function handOverOldCollections(db: DatabaseSync, dir: string) {
   const lent = (id: number) => sum("SELECT COALESCE(SUM(principal), 0) n FROM loans WHERE office_cash = 0 AND status <> 'cancelled' AND given_by = ?", id);
   db.exec('BEGIN IMMEDIATE');
   try {
-    const agents = db.prepare('SELECT agent_id id, SUM(amount) handed, MAX(date) last FROM cash_moves WHERE collection_id IS NOT NULL GROUP BY agent_id').all() as { id: number; handed: number; last: string }[];
+    const agents = db
+      .prepare('SELECT agent_id id, SUM(amount) handed, MAX(date) last FROM cash_moves WHERE collection_id IS NOT NULL GROUP BY agent_id')
+      .all() as { id: number; handed: number; last: string }[];
     const old = new Map(agents.map(a => [a.id, moves('given', a.id) + got('amount', a.id) - lent(a.id) - moves('returned', a.id)]));
     const add = db.prepare('INSERT INTO cash_moves (agent_id, date, kind, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?)');
     for (const a of agents) {
@@ -212,7 +215,8 @@ function handOverOldCollections(db: DatabaseSync, dir: string) {
     }
     db.exec('DELETE FROM cash_moves WHERE collection_id IS NOT NULL');
     for (const a of agents) {
-      if (moves('given', a.id) + got('interest', a.id) - lent(a.id) - moves('returned', a.id) !== old.get(a.id)) throw new Error('The cash with an agent did not match after the update.');
+      if (moves('given', a.id) + got('interest', a.id) - lent(a.id) - moves('returned', a.id) !== old.get(a.id))
+        throw new Error('The cash with an agent did not match after the update.');
     }
     db.exec('COMMIT');
   } catch (e) {
@@ -229,10 +233,16 @@ function open(dir: string): Store {
   upgrade(db, dir);
   // office_cash = 1 when the office itself paid out or received the cash, so it never passed through the agent.
   for (const t of ['loans', 'collections']) {
-    const cols = db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all().map(c => c.name);
+    const cols = db
+      .prepare(`SELECT name FROM pragma_table_info('${t}')`)
+      .all()
+      .map(c => c.name);
     if (cols.length && !cols.includes('office_cash')) db.exec(`ALTER TABLE ${t} ADD COLUMN office_cash INTEGER NOT NULL DEFAULT 0`);
   }
-  const moves = db.prepare("SELECT name FROM pragma_table_info('cash_moves')").all().map(c => c.name);
+  const moves = db
+    .prepare("SELECT name FROM pragma_table_info('cash_moves')")
+    .all()
+    .map(c => c.name);
   if (moves.length && !moves.includes('collection_id')) db.exec('ALTER TABLE cash_moves ADD COLUMN collection_id INTEGER REFERENCES collections(id)');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
@@ -254,23 +264,29 @@ function open(dir: string): Store {
   const cache = new Map<string, StatementSync>();
   const q = (sql: string) => {
     let s = cache.get(sql);
-    if (!s) cache.set(sql, s = db.prepare(sql));
+    if (!s) cache.set(sql, (s = db.prepare(sql)));
     return s;
   };
 
   const base: Omit<Store, 'backups'> = {
-    db, dir,
+    db,
+    dir,
     get: <T>(sql: string, ...p: SQLInputValue[]) => q(sql).get(...p) as T | undefined,
     all: <T>(sql: string, ...p: SQLInputValue[]) => q(sql).all(...p) as T[],
     run: (sql, ...p) => q(sql).run(...p),
     tx(fn) {
       db.exec('BEGIN IMMEDIATE');
-      try { const r = fn(); db.exec('COMMIT'); return r; }
-      catch (e) { db.exec('ROLLBACK'); throw e; }
+      try {
+        const r = fn();
+        db.exec('COMMIT');
+        return r;
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
     },
     setting: (k, fallback = '') => base.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', k)?.value ?? fallback,
-    setSetting: (k, v) => base.run(
-      'INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, v),
+    setSetting: (k, v) => base.run('INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, v),
 
     seal(text) {
       const iv = crypto.randomBytes(12);
