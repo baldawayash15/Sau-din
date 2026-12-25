@@ -1,0 +1,97 @@
+import { $, $$, html, api, ApiError, field, onSubmit, session, go, toast, credit } from './ui.js';
+import * as office from './office.js';
+import * as agent from './agent.js';
+
+const root = $('#app');
+// The Android app adds this to the browser name. Its native side answers saudin: links.
+const inApp = /\bSauDinApp\//.test(navigator.userAgent);
+const changeAddress = () => inApp ? html`<p class="note"><a href="saudin:address">Change web address</a></p>` : '';
+const remember = me => { try { me ? localStorage.setItem('me', JSON.stringify(me)) : localStorage.removeItem('me'); } catch {} };
+const recall = () => { try { return JSON.parse(localStorage.getItem('me')); } catch { return null; } };
+
+async function boot() {
+  try {
+    session.me = await api('GET', '/me');
+    if (session.me.user?.role === 'agent') remember(session.me); else remember(null);
+  } catch (e) {
+    const saved = recall();
+    if (e.status === 0 && saved) session.me = saved;
+    else {
+      root.innerHTML = html`<main class="cover"><div class="label"><h1>Cannot reach the office</h1><p>${e.message}</p>
+        <div class="actions"><button class="btn main" id="again">Try again</button></div>${changeAddress()}</div>${credit}</main>`;
+      $('#again').onclick = boot;
+      return;
+    }
+  }
+  const { user } = session.me;
+  document.title = session.me.business;
+  if (!user) { session.me.needs_setup ? setupScreen() : loginScreen(); return; }
+  if (/^#\/setup/.test(location.hash)) history.replaceState(null, '', '#/');
+  const side = user.role === 'lender' ? office : agent;
+  root.innerHTML = side.frame(session.me);
+  side.start?.();
+  route = router(side);
+  route();
+}
+
+let route = () => {};
+addEventListener('hashchange', () => route());
+addEventListener('logged-out', () => { if (session.me?.user) { session.me = null; boot(); } });
+
+function router(side) {
+  let turn = 0;
+  return async () => {
+    const mine = ++turn;
+    const path = location.hash.replace(/^#/, '').split('?')[0] || '/';
+    const query = new URLSearchParams(location.hash.split('?')[1] || '');
+    const main = $('#main');
+    const hit = side.routes.map(([re, fn, tab]) => ({ m: re.exec(path), fn, tab })).find(r => r.m);
+    if (!hit) return go('#/');
+    $$('nav a').forEach(a => a.getAttribute('href') === '#' + hit.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+    main.setAttribute('aria-busy', 'true');
+    try {
+      const view = await hit.fn(...hit.m.slice(1), query);
+      if (mine !== turn) return;
+      main.onclick = null;
+      main.innerHTML = view.body;
+      if (view.mount) view.mount(main);
+    } catch (e) {
+      if (mine !== turn) return;
+      if (!(e instanceof ApiError)) console.error(e);
+      if (e.status === 401) return;
+      main.innerHTML = html`<div class="empty"><h1>${e.status === 0 ? 'No connection' : 'This page did not open'}</h1>
+        <p>${e instanceof ApiError ? e.message : 'Something went wrong. Try again.'}</p>
+        <div class="actions"><button class="btn main" id="again">Try again</button></div></div>`;
+      $('#again').onclick = () => route();
+    } finally { if (mine === turn) main.removeAttribute('aria-busy'); }
+    scrollTo(0, 0);
+  };
+}
+
+const cover = (title, body) => { root.innerHTML = html`<main class="cover"><form class="label"><h1>${title}</h1>${body}</form>${credit}</main>`; return $('form', root); };
+
+function loginScreen() {
+  const { business, demo } = session.me;
+  const f = cover(business, html`
+    ${field({ name: 'login_id', label: 'Login ID', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' })}
+    ${field({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
+    <div class="actions"><button class="btn main">Log in</button></div>
+    ${demo ? html`<p class="note">Demo data. Log in as <b>lender</b> to see the office, or <b>ravi</b> to see an agent’s phone. The password for both is <b>demo1234</b>.</p>` : ''}${changeAddress()}`);
+  onSubmit(f, async d => { await api('POST', '/login', d); history.replaceState(null, '', '#/'); await boot(); });
+  f.elements.login_id.focus();
+}
+
+function setupScreen() {
+  const code = /^#\/setup\/(\w+)/.exec(location.hash)?.[1] || '';
+  const f = cover('Set up your loan book', html`
+    ${field({ name: 'code', label: 'Setup code', value: code, hint: 'Shown in the server window when it started.', autocomplete: 'off' })}
+    ${field({ name: 'business', label: 'Business name', hint: 'Agents see this on their login screen.' })}
+    ${field({ name: 'name', label: 'Your name', autocomplete: 'name' })}
+    ${field({ name: 'login_id', label: 'Choose a login ID', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' })}
+    ${field({ name: 'password', label: 'Choose a password', type: 'password', hint: 'At least 8 characters. You see every record, so make it hard to guess.', autocomplete: 'new-password' })}
+    <div class="actions"><button class="btn main">Create lender login</button></div>`);
+  onSubmit(f, async d => { await api('POST', '/setup', d); history.replaceState(null, '', '#/agents'); await boot(); toast('Your login is ready. Add your first agent.'); });
+}
+
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+boot();

@@ -1,0 +1,15 @@
+{
+  "name": "sau-din",
+  "version": "1.0.0",
+  "private": true,
+  "description": "100-day loan and daily collection book",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node server.js --demo",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
