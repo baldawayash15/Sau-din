@@ -44,7 +44,11 @@ jobs:
           cd ~/sau-din
           git fetch origin main
           git merge --ff-only "$1"
+          # A mistake in the Caddyfile stops here, while the old setup is still running.
+          docker compose run --rm --no-deps -T web caddy validate --config /etc/caddy/Caddyfile </dev/null
           docker compose up -d --build </dev/null
+          # Caddy reads the Caddyfile only when it starts.
+          docker compose restart web </dev/null
           # The deployment only counts as done once the app answers.
           for i in $(seq 1 15); do
             if docker compose exec -T app node -e "fetch('http://127.0.0.1:8080/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))" </dev/null; then
