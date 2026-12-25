@@ -6,5 +6,5 @@
   // The html`` templates are the screens. Changing the spaces inside them could change what people see.
   "embeddedLanguageFormatting": "off",
   "sortPackageJson": false,
-  "ignorePatterns": ["*.md", "*.html"]
+  "ignorePatterns": ["node_modules", "*.md", "*.html"]
 }
