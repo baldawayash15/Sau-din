@@ -8,3 +8,4 @@ Start.bat
 .env
 .env.*
 *.key
+node_modules/

@@ -1,41 +1,48 @@
-'use strict';
 // Run with: node --test
-const { test, before, after } = require('node:test');
-const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
-const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
-const M = require('../lib/money');
-const { verhoeffOk } = require('../lib/check');
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import * as M from '../lib/money.ts';
+import { verhoeffOk } from '../lib/check.ts';
+import { open } from '../lib/db.ts';
+import type { AgentTotals, CashMove, Entry, Expense, LoanView, Plan, SummaryAgent } from '../lib/types.ts';
 
 const PORT = 18321, URL_ = `http://localhost:${PORT}/api`;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saudin-'));
-let proc, code, n = 0;
-const T = M.today(), day = k => M.addDays(T, k);
+// Answers are left loosely typed here on purpose: the tests check what the server really sends.
+type Answer = { status: number; body: any };
+let proc: ChildProcessWithoutNullStreams, code: string, n = 0;
+const T = M.today(), day = (k: number) => M.addDays(T, k);
 const FLOAT = 100000000;   // 10 lakh given to each agent at the start, so they have cash to lend
 const cid = () => 'test-client-id-' + String(++n).padStart(6, '0');
 
-function aadhaar(seed) {
+function aadhaar(seed: number): string {
   const base = String(23456789000 + seed);
   for (let d = 0; d < 10; d++) if (verhoeffOk(base + d)) return base + d;
+  throw new Error('No check digit fits.');
 }
 function client() {
   let cookie = '';
-  return async (method, p, body, headers = { 'content-type': 'application/json' }) => {
+  return async (method: string, p: string, body?: object | null, headers: Record<string, string> = { 'content-type': 'application/json' }): Promise<Answer> => {
     const r = await fetch(URL_ + p, { method, headers: { ...headers, cookie }, body: method === 'GET' ? undefined : JSON.stringify(body || {}) });
-    const c = r.headers.get('set-cookie'); if (c) cookie = c.split(';')[0];
+    const c = r.headers.get('set-cookie'); if (c) cookie = c.split(';')[0]!;
     const text = await r.text();
-    return { status: r.status, body: /json/.test(r.headers.get('content-type')) ? JSON.parse(text) : text };
+    return { status: r.status, body: /json/.test(r.headers.get('content-type') ?? '') ? JSON.parse(text) : text };
   };
 }
+type Client = ReturnType<typeof client>;
 const lender = client(), ravi = client(), meena = client(), stranger = client();
-const person = (k, o = {}) => ({ name: 'Borrower ' + k, dob: '1985-04-12', address: 'Stall 4, Mandai Market', aadhaar: aadhaar(k), pan: '', mobile: '9876500' + String(100 + k), alt_mobile: '', consent: true, ...o });
-const ok = r => { assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
-const refuse = (r, status, re) => { assert.equal(r.status, status, JSON.stringify(r.body)); if (re) assert.match(r.body.error, re); };
-let raviId, meenaId, plan;
+const person = (k: number, o: object = {}) => ({ name: 'Borrower ' + k, dob: '1985-04-12', address: 'Stall 4, Mandai Market', aadhaar: aadhaar(k), pan: '', mobile: '9876500' + String(100 + k), alt_mobile: '', consent: true, ...o });
+const ok = (r: Answer) => { assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
+const refuse = (r: Answer, status: number, re?: RegExp) => { assert.equal(r.status, status, JSON.stringify(r.body)); if (re) assert.match(r.body.error, re); };
+let raviId: number, meenaId: number, plan: Plan;
 
 before(async () => {
-  proc = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT, DATA_DIR: dir } });
+  proc = spawn(process.execPath, ['server.js'], { cwd: path.join(import.meta.dirname, '..'), env: { ...process.env, PORT: String(PORT), DATA_DIR: dir } });
   code = await new Promise((res, rej) => {
     let out = ''; proc.stdout.on('data', d => { out += d; const m = /setup code is\s+(\w+)/.exec(out); if (m) res(m[1]); });
     proc.on('exit', () => rej(new Error(out)));
@@ -56,7 +63,7 @@ test('agents are added and can log in', async () => {
   refuse(await lender('POST', '/agents', { name: 'X Y', login_id: 'ravi', mobile: '9876543210', password: 'ravi-pass-1' }), 400, /taken/);
   ok(await ravi('POST', '/login', { login_id: 'ravi', password: 'ravi-pass-1' }));
   ok(await meena('POST', '/login', { login_id: 'meena', password: 'meena-pass-1' }));
-  plan = ok(await ravi('GET', '/plans')).plans.find(p => p.total === 1000000);
+  plan = ok(await ravi('GET', '/plans')).plans.find((p: Plan) => p.total === 1000000);
   assert.equal(plan.principal, 800000);
   // An agent can lend only cash they hold, so a loan with no cash is refused.
   refuse(await ravi('POST', '/loans', { client_id: cid(), plan_id: plan.id, start_date: T, borrower: person(90) }), 400, /only ₹0 cash/);
@@ -78,7 +85,7 @@ test('the example loan: 8,000 given, 100 a day, 100 days, splits 80 and 20', asy
   for (let d = 1; d <= 100; d++) ok(await lender('POST', '/collections', { client_id: cid(), loan_id: l.id, amount: 10000, date: day(d - 100) }));
   l = ok(await ravi('GET', '/borrowers/' + id)).loans[0];
   assert.equal(l.entries.length, 100);
-  assert.ok(l.entries.every(e => e.principal === 8000 && e.interest === 2000));
+  assert.ok(l.entries.every((e: Entry) => e.principal === 8000 && e.interest === 2000));
   assert.deepEqual([l.status, l.paid, l.principal_back, l.interest_got, l.balance], ['closed', 1000000, 800000, 200000, 0]);
   refuse(await lender('POST', '/collections', { client_id: cid(), loan_id: l.id, amount: 10000, date: T }), 400, /fully paid/);
   const rep = ok(await lender('GET', `/report?from=${day(-100)}&to=${T}`));
@@ -94,7 +101,7 @@ test('the example loan: 8,000 given, 100 a day, 100 days, splits 80 and 20', asy
 });
 
 test('odd amounts still add up to the exact loan', () => {
-  let x = 7; const rnd = k => (x = (x * 1103515245 + 12345) % 2147483648) % k;
+  let x = 7; const rnd = (k: number) => (x = (x * 1103515245 + 12345) % 2147483648) % k;
   for (let i = 0; i < 300; i++) {
     const days = 1 + rnd(200), daily = (1 + rnd(700)) * 100, total = days * daily, principal = 100 * (1 + rnd(total / 100));
     let paid = 0, p = 0, int = 0;
@@ -126,7 +133,7 @@ test('an entry sent twice counts once, and wrong entries are refused', async () 
   ok(await meena('POST', '/collections', one));
   assert.equal(ok(await meena('POST', '/collections', one)).repeat, true);
   assert.equal(ok(await meena('GET', '/today')).loans[0].paid_today, 10000);
-  const e = (o, re) => meena('POST', '/collections', { ...one, client_id: cid(), ...o }).then(r => refuse(r, 400, re));
+  const e = (o: object, re: RegExp) => meena('POST', '/collections', { ...one, client_id: cid(), ...o }).then(r => refuse(r, 400, re));
   await e({ amount: 0 }, /whole number/); await e({ amount: -10000 }, /whole number/); await e({ amount: 10050 }, /whole number/); await e({ amount: '10000' }, /whole number/);
   await e({ amount: 99999900 }, /left to pay/); await e({ date: day(1) }, /future/); await e({ date: day(-3) }, /day after/); await e({ date: '2026-02-31' }, /date/);
 });
@@ -139,7 +146,7 @@ test('loan sent twice is saved once', async () => {
 });
 
 test('borrower details are checked', async () => {
-  const t = (o, field, status = 400) => ravi('POST', '/loans', { client_id: cid(), plan_id: plan.id, start_date: T, borrower: person(4, o) }).then(r => { refuse(r, status); assert.equal(r.body.field, field); });
+  const t = (o: object, field: string, status = 400) => ravi('POST', '/loans', { client_id: cid(), plan_id: plan.id, start_date: T, borrower: person(4, o) }).then(r => { refuse(r, status); assert.equal(r.body.field, field); });
   const good = aadhaar(4);
   await t({ aadhaar: good.slice(0, 11) + ((+good[11] + 1) % 10) }, 'aadhaar'); await t({ aadhaar: '123' }, 'aadhaar');
   await t({ pan: 'ABC123' }, 'pan'); await t({ pan: 'ABCDE1234F' }, 'pan', 409);
@@ -172,7 +179,7 @@ test('cash with the agent adds up', async () => {
 test('office summary agrees with the report', async () => {
   const s = ok(await lender('GET', '/summary')), r = ok(await lender('GET', '/report'));
   assert.equal(s.collected_today.amount, r.total.amount);
-  assert.equal(s.agents.reduce((k, a) => k + a.collected_today, 0), r.total.amount);
+  assert.equal(s.agents.reduce((k: number, a: SummaryAgent) => k + a.collected_today, 0), r.total.amount);
   assert.equal(s.lent, 800000 * 3);
   assert.equal(s.out, 800000 * 3 - 792000 - 8000);
 });
@@ -211,13 +218,13 @@ test('month arithmetic, including short months', () => {
   assert.equal(M.addMonths('2026-01-31', 2), '2026-03-31');
   assert.equal(M.addMonths('2027-12-31', 2), '2028-02-29');
   const l = { kind: 'monthly', status: 'active', start_date: '2026-01-10', principal: 10000000, monthly: 1000000, interest_got: 0 };
-  const close = (day, got) => M.closingInterest({ ...l, interest_got: got }, day) / 1000000;
+  const close = (day: string, got: number) => M.closingInterest({ ...l, interest_got: got }, day) / 1000000;
   assert.equal(close('2026-01-10', 0), 1);      // same day: the first month is charged
   assert.equal(close('2026-02-10', 0), 1);      // on the due date: that month only
   assert.equal(close('2026-02-11', 0), 2);      // a new month has begun
   assert.equal(close('2026-04-10', 2000000), 1);
   assert.equal(close('2026-04-10', 5000000), 0);
-  const at = (day, got, paidToday = 0) => { const p = M.position({ ...l, interest_got: got }, paidToday, day); return [p.due_today, p.behind, p.interest_due, p.balance, p.next_due]; };
+  const at = (day: string, got: number, paidToday = 0) => { const p = M.position({ ...l, interest_got: got } as LoanView, paidToday, day); return [p.due_today, p.behind, p.interest_due, p.balance, p.next_due]; };
   assert.deepEqual(at('2026-02-09', 0), [0, 0, 0, 10000000, '2026-02-10']);
   assert.deepEqual(at('2026-02-10', 0), [1000000, 0, 1000000, 11000000, '2026-02-10']);
   assert.deepEqual(at('2026-02-11', 0), [0, 1000000, 1000000, 11000000, '2026-02-10']);
@@ -226,7 +233,7 @@ test('month arithmetic, including short months', () => {
 });
 
 test('monthly loan: 10,000 a month, then 1,10,000 to close', async () => {
-  const mp = ok(await meena('GET', '/plans')).plans.find(p => p.kind === 'monthly');
+  const mp = ok(await meena('GET', '/plans')).plans.find((p: Plan) => p.kind === 'monthly');
   assert.deepEqual([mp.principal, mp.monthly], [10000000, 1000000]);
   const start = M.addMonths(T, -2), before = ok(await lender('GET', '/summary'));
   const id = ok(await meena('POST', '/loans', { client_id: cid(), plan_id: mp.id, start_date: T, borrower: person(21) })).borrower_id;
@@ -235,7 +242,7 @@ test('monthly loan: 10,000 a month, then 1,10,000 to close', async () => {
   const see = async () => ok(await meena('GET', '/borrowers/' + b2)).loans[0];
   let l = await see();
   const months = M.monthsBegun(start, T);
-  const pay = (who, o) => who('POST', '/collections', { client_id: cid(), loan_id: l.id, date: T, ...o });
+  const pay = (who: Client, o: object) => who('POST', '/collections', { client_id: cid(), loan_id: l.id, date: T, ...o });
   refuse(await ravi('POST', '/collections', { client_id: cid(), loan_id: l.id, date: T, amount: 1000000 }), 404);
   refuse(await pay(meena, { amount: 11000000 }), 400, /3 months/);                    // forgot to choose the closing option
   ok(await pay(meena, { amount: (months - 1) * 1000000 }));
@@ -247,7 +254,7 @@ test('monthly loan: 10,000 a month, then 1,10,000 to close', async () => {
   ok(await pay(meena, { amount: 11000000, close: true }));
   l = await see();
   assert.deepEqual([l.status, l.balance, l.principal_back, l.interest_got], ['closed', 0, 10000000, months * 1000000]);
-  assert.deepEqual(l.entries.map(e => [e.principal, e.interest]), [[0, (months - 1) * 1000000], [10000000, 1000000]]);
+  assert.deepEqual(l.entries.map((e: Entry) => [e.principal, e.interest]), [[0, (months - 1) * 1000000], [10000000, 1000000]]);
   refuse(await pay(meena, { amount: 1000000 }), 400, /already fully paid/);
   const s = ok(await lender('GET', '/summary'));
   assert.equal(s.out - before.out, 10000000);                                       // only the first loan is still out
@@ -265,7 +272,7 @@ test('monthly loan: 10,000 a month, then 1,10,000 to close', async () => {
 });
 
 test('expenses come out of interest and only the lender sees them', async () => {
-  const add = (o, who = lender) => who('POST', '/expenses', { client_id: cid(), category: 'rent', amount: 800000, date: T, ...o });
+  const add = (o: object, who = lender) => who('POST', '/expenses', { client_id: cid(), category: 'rent', amount: 800000, date: T, ...o });
   for (const [m, p] of [['GET', '/expenses'], ['GET', '/expenses.csv'], ['POST', '/expenses'], ['POST', '/expenses/1/delete']]) refuse(await meena(m, p), 403);
   const one = { client_id: cid() };
   ok(await add(one)); assert.equal(ok(await add(one)).repeat, true);
@@ -281,12 +288,12 @@ test('expenses come out of interest and only the lender sees them', async () => 
   assert.equal(b.interest, ok(await lender('GET', '/report')).total.interest);
   const csv = (await lender('GET', `/expenses.csv?from=${T}&to=${T}`)).body;
   assert.match(csv, /Salary paid,Clerk,12000/); assert.match(csv, /'=Tea/); assert.match(csv, /Total expenses,,25250/);
-  ok(await lender('POST', `/expenses/${b.rows.find(r => r.category === 'emi').id}/delete`));
+  ok(await lender('POST', `/expenses/${b.rows.find((r: Expense) => r.category === 'emi').id}/delete`));
   assert.equal(ok(await lender('GET', '/expenses')).all.expenses, 2025000);
 });
 
 test('customer ID is unique, permanent, searchable and kept to the right agent', async () => {
-  const add = (who, k) => who('POST', '/loans', { client_id: cid(), plan_id: plan.id, start_date: T, borrower: person(k) }).then(r => ok(r).borrower_id);
+  const add = (who: Client, k: number) => who('POST', '/loans', { client_id: cid(), plan_id: plan.id, start_date: T, borrower: person(k) }).then(r => ok(r).borrower_id);
   const a = await add(ravi, 31), b = await add(meena, 32);
   assert.ok(b > a);
   const code = 'C' + String(a).padStart(4, '0');
@@ -335,7 +342,7 @@ test('cash the office pays or receives itself is not counted with the agent', as
 });
 
 test('only a borrower with no loan records can be deleted, and the ID is never reused', async () => {
-  const mk = (k, who = lender) => who('POST', '/loans', { client_id: cid(), plan_id: plan.id, start_date: T, agent_id: meenaId, borrower: person(k) }).then(r => ok(r).borrower_id);
+  const mk = (k: number, who = lender) => who('POST', '/loans', { client_id: cid(), plan_id: plan.id, start_date: T, agent_id: meenaId, borrower: person(k) }).then(r => ok(r).borrower_id);
   const keep = await mk(42), gone = await mk(43);
   const l = ok(await lender('GET', '/borrowers/' + gone)).loans[0];
   refuse(await lender('POST', `/borrowers/${gone}/delete`), 400, /loan records/);
@@ -371,7 +378,7 @@ test('password guessing is stopped', async () => {
 
 test('a daily backup opens as a working record', () => {
   const f = path.join(dir, 'backups', `ledger-${T}.db`);
-  assert.ok(new DatabaseSync(f).prepare('SELECT COUNT(*) n FROM plans').get().n > 0);
+  assert.ok(new DatabaseSync(f).prepare('SELECT COUNT(*) n FROM plans').get()!.n as number > 0);
 });
 
 test('only the lender, with the password, can download a backup', async () => {
@@ -389,7 +396,7 @@ test('only the lender, with the password, can download a backup', async () => {
 });
 
 test('weekly zips: one a week, catches up after a closed Sunday, keeps 12', async () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'saudin-week-')), s = require('../lib/db').open(d);
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'saudin-week-')), s = open(d);
   const dates = () => s.backups.list().map(b => b.date);
   await s.backups.run('2026-12-20'); assert.deepEqual(dates(), []);          // nothing to protect yet
   s.run("INSERT INTO users (id, role, name, login_id, pass_hash, created_at) VALUES (1, 'agent', 'A', 'a', 'x', 'x')");
@@ -419,7 +426,7 @@ test('cash with an agent never goes below zero', async () => {
   refuse(await lender('POST', `/loans/${l.id}/cash-by`, { office: false }), 400, /has only/);
   ok(await lender('POST', `/loans/${l.id}/cancel`, {}));
   // removing cash the office gave
-  refuse(await lender('POST', `/cash/${cash.find(m => m.kind === 'given' && m.amount > held).id}/delete`, {}), 400, /below zero/);
+  refuse(await lender('POST', `/cash/${cash.find((m: CashMove) => m.kind === 'given' && m.amount > held).id}/delete`, {}), 400, /below zero/);
   assert.equal(ok(await lender('GET', '/agents/' + raviId)).agent.cash, held);
 });
 
@@ -446,4 +453,28 @@ test('interest with the agent goes up when they collect it and down when the off
   a = await book();
   assert.equal(a.interest_held, 20000);
   assert.ok(a.interest_held <= a.cash);
+});
+
+test('the dashboard agrees with the loans and the report, and only the lender sees it', async () => {
+  refuse(await meena('GET', '/dashboard'), 403);
+  const sum = (rows: Record<string, number>[], k: string) => rows.reduce((n, r) => n + r[k]!, 0);
+  const d = ok(await lender('GET', '/dashboard?from=all')), report = ok(await lender('GET', `/report?from=${d.from}&to=${d.to}`));
+  assert.ok(d.loans.length > 5);
+  assert.equal(d.period.collected, sum(report.rows, 'amount'));
+  assert.equal(d.period.interest, sum(report.rows, 'interest'));
+  for (const k of ['lent', 'collected', 'principal', 'interest']) assert.equal(sum(d.series, k), d.period[k], k);
+  assert.equal(d.series.at(-1).out, d.now.out);
+  assert.equal(d.now.lent, d.now.back + d.now.out);
+  for (const k of ['out', 'behind']) { assert.equal(sum(d.loans, k), d.now[k]); assert.equal(sum(d.agents, k), d.now[k]); }
+
+  // Money already out before the dates begin still counts, and the filters split the loans with none lost.
+  assert.equal(ok(await lender('GET', `/dashboard?from=${T}`)).series.at(-1).out, d.now.out);
+  const count = async (q: string) => ok(await lender('GET', '/dashboard?' + q)).loans.length;
+  assert.equal(await count('kind=daily') + await count('kind=monthly'), d.loans.length);
+  assert.equal(await count('state=ontime') + await count('state=behind') + await count('state=paid'), d.loans.length);
+  assert.ok(ok(await lender('GET', '/dashboard?agent=' + raviId)).agents.every((a: AgentTotals) => a.id === raviId));
+
+  refuse(await lender('GET', `/dashboard?from=${T}&to=${day(-1)}`), 400, /before the To date/);
+  refuse(await lender('GET', '/dashboard?to=' + day(1)), 400, /future/);
+  refuse(await lender('GET', '/dashboard?kind=weekly'), 400, /loan type/);
 });

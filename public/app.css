@@ -302,3 +302,48 @@ td .link { padding: 0; }
 /* who handled the cash */
 .who { border: 0; padding: 0; margin: 0; display: grid; gap: .45rem; min-width: 0; }
 .who legend { font-weight: 600; padding: 0; margin-bottom: .4rem; }
+
+/* dashboard: green is money lent, violet is money come in, amber is money behind */
+.dash { --lent: #12876f; --got: #5b4cc4; --late: #e09a10; display: grid; gap: 1.7rem; }
+.dash .filter .grid { max-width: none; }
+.panel { background: var(--sheet); border: 1px solid var(--rule); padding: 1.1rem 1.2rem; align-content: start; }
+.panel > .quiet { font-size: .95rem; }
+.split { display: flex; gap: 2px; height: 28px; }
+.split i { border-radius: 4px; min-width: 3px; }
+.keys { display: flex; flex-wrap: wrap; gap: .5rem 1.6rem; }
+.keys span { display: inline-flex; align-items: baseline; gap: .45rem; }
+.keys i { width: .8em; height: .8em; border-radius: 3px; flex: none; }
+.c-lent { background: var(--lent); fill: var(--lent); } .c-got { background: var(--got); fill: var(--got); } .c-late { background: var(--late); fill: var(--late); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: .9rem; }
+.tile { background: var(--sheet); border: 1px solid var(--rule); padding: .85rem 1.1rem; }
+.tile dt { color: var(--soft); }
+.tile dd { font-size: 1.65rem; font-weight: 700; line-height: 1.25; font-variant-numeric: proportional-nums; }
+.tile small { font-weight: 400; font-size: .92rem; line-height: 1.35; }
+.points { display: grid; gap: .45rem; }
+.points li { padding-left: .9rem; border-left: 3px solid var(--rule); }
+.chart { position: relative; min-height: 230px; border-radius: 4px; }
+.chart svg { display: block; width: 100%; }
+.chart text { fill: var(--soft); font-size: 13px; }
+.chart .axis { stroke: #dfe7e3; stroke-width: 1; }
+.chart .cross { stroke: var(--soft); stroke-width: 1; }
+.chart .line { fill: none; stroke: var(--lent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .wash { fill: var(--lent); opacity: .1; }
+.chart .dot { fill: var(--lent); stroke: var(--sheet); stroke-width: 2; }
+.chart .band { fill: var(--page); }
+.tip { position: absolute; top: 0; pointer-events: none; background: var(--sheet); border: 1px solid #9db0a8; border-radius: 6px; padding: .45rem .7rem; font-size: .92rem; line-height: 1.35; white-space: nowrap; z-index: 2; box-shadow: 0 2px 8px rgb(24 36 31 / .14); }
+.tip span { display: flex; align-items: center; gap: .45rem; color: var(--soft); }
+.tip span b { color: var(--ink); }
+.tip i { width: 12px; height: 3px; border-radius: 2px; }
+.panel details .scroll { margin-top: .6rem; max-height: 320px; overflow-y: auto; border-top-width: 1px; }
+.panel summary { color: var(--stamp); font-weight: 600; }
+.hbars { display: grid; gap: .3rem; }
+.hbars a { display: grid; grid-template-columns: minmax(80px, 150px) minmax(0, 1fr); gap: .8rem; align-items: center; padding: .3rem .4rem; border-radius: 4px; color: inherit; text-decoration: none; }
+.hbars a:hover { background: var(--page); }
+.hbars span { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+.hbars i { height: 20px; border-radius: 0 4px 4px 0; flex: none; }
+.row-head { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; align-items: end; justify-content: space-between; }
+.row-head .field { flex: 0 1 320px; }
+.dash .pick[aria-current] { background: var(--stamp); color: #fff; }
+.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: .3em 0; cursor: pointer; text-align: inherit; white-space: nowrap; }
+.sort:hover { color: var(--ink); text-decoration: underline; }
+[aria-sort] .sort { color: var(--stamp); }

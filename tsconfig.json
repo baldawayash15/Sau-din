@@ -1,0 +1,20 @@
+{
+  // The server and its tests. The screens are in tsconfig.web.json and the service worker in tsconfig.sw.json.
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "nodenext",
+    "types": ["node"],
+    "noEmit": true,
+    "strict": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "allowImportingTsExtensions": true,
+    // Node.js runs these files by removing the types, so nothing that needs translating is allowed.
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
+  },
+  "include": ["server.ts", "lib", "test"]
+}
