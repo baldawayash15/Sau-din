@@ -11,7 +11,8 @@ import type { Store } from './db.ts';
 import type { WeeklyBackup } from './types.ts';
 const deflate = promisify(zlib.deflateRaw);
 
-const KEEP_DAILY = 30, KEEP_WEEKLY = 12;
+const KEEP_DAILY = 30,
+  KEEP_WEEKLY = 12;
 const WEEKLY = /^sau-din-weekly-(\d{4}-\d\d-\d\d)\.zip$/;
 
 const HOW_TO = `HOW TO PUT THIS BACKUP BACK
@@ -38,17 +39,24 @@ KEEP THIS FILE PRIVATE
 
 // A plain zip that Windows opens by itself.
 async function zip(files: [name: string, data: Buffer][]) {
-  const t = new Date(Date.now() + 19800000);   // Indian time, shown as the date of each file
+  const t = new Date(Date.now() + 19800000); // Indian time, shown as the date of each file
   const time = (t.getUTCHours() << 11) | (t.getUTCMinutes() << 5) | (t.getUTCSeconds() >> 1);
   const date = ((t.getUTCFullYear() - 1980) << 9) | ((t.getUTCMonth() + 1) << 5) | t.getUTCDate();
-  const body: Buffer[] = [], index: Buffer[] = [];
+  const body: Buffer[] = [],
+    index: Buffer[] = [];
   let at = 0;
   for (const [name, data] of files) {
-    const n = Buffer.from(name), packed = await deflate(data);
+    const n = Buffer.from(name),
+      packed = await deflate(data);
     const h = Buffer.alloc(26);
-    h.writeUInt16LE(20, 0); h.writeUInt16LE(0x800, 2); h.writeUInt16LE(8, 4);
-    h.writeUInt16LE(time, 6); h.writeUInt16LE(date, 8);
-    h.writeUInt32LE(zlib.crc32(data), 10); h.writeUInt32LE(packed.length, 14); h.writeUInt32LE(data.length, 18);
+    h.writeUInt16LE(20, 0);
+    h.writeUInt16LE(0x800, 2);
+    h.writeUInt16LE(8, 4);
+    h.writeUInt16LE(time, 6);
+    h.writeUInt16LE(date, 8);
+    h.writeUInt32LE(zlib.crc32(data), 10);
+    h.writeUInt32LE(packed.length, 14);
+    h.writeUInt32LE(data.length, 18);
     h.writeUInt16LE(n.length, 22);
     const tail = Buffer.alloc(14);
     tail.writeUInt32LE(at, 10);
@@ -56,17 +64,22 @@ async function zip(files: [name: string, data: Buffer][]) {
     index.push(Buffer.from('PK\x01\x02'), Buffer.from([20, 0]), h, tail, n);
     at += 30 + n.length + packed.length;
   }
-  const dir = Buffer.concat(index), end = Buffer.alloc(18);
-  end.writeUInt16LE(files.length, 4); end.writeUInt16LE(files.length, 6);
-  end.writeUInt32LE(dir.length, 8); end.writeUInt32LE(at, 12);
+  const dir = Buffer.concat(index),
+    end = Buffer.alloc(18);
+  end.writeUInt16LE(files.length, 4);
+  end.writeUInt16LE(files.length, 6);
+  end.writeUInt32LE(dir.length, 8);
+  end.writeUInt32LE(at, 12);
   return Buffer.concat([...body, dir, Buffer.from('PK\x05\x06'), end]);
 }
 
 export type Backups = ReturnType<typeof backups>;
 
 export default function backups(store: Omit<Store, 'backups'>, key: Buffer) {
-  const folder = path.join(store.dir, 'backups'), weekly = path.join(folder, 'weekly');
-  let problem: string | null = null, running: Promise<void> | null = null;
+  const folder = path.join(store.dir, 'backups'),
+    weekly = path.join(folder, 'weekly');
+  let problem: string | null = null,
+    running: Promise<void> | null = null;
 
   // Copies the records while the app keeps running, and proves the copy opens before trusting it.
   function copyTo(target: string) {
@@ -79,25 +92,42 @@ export default function backups(store: Omit<Store, 'backups'>, key: Buffer) {
       copy.close();
       if (state !== 'ok') throw new Error('The copy did not pass its check: ' + state);
       fs.renameSync(part, target);
-    } finally { fs.rmSync(part, { force: true }); }
+    } finally {
+      fs.rmSync(part, { force: true });
+    }
   }
 
   async function makeZip() {
     const temp = path.join(folder, `now-${crypto.randomBytes(6).toString('hex')}.tmp`);
     try {
       copyTo(temp);
-      return await zip([['HOW TO RESTORE.txt', Buffer.from(HOW_TO)], ['data/ledger.db', fs.readFileSync(temp)], ['data/aadhaar.key', Buffer.from(key.toString('hex'))]]);
-    } finally { fs.rmSync(temp, { force: true }); }
+      return await zip([
+        ['HOW TO RESTORE.txt', Buffer.from(HOW_TO)],
+        ['data/ledger.db', fs.readFileSync(temp)],
+        ['data/aadhaar.key', Buffer.from(key.toString('hex'))],
+      ]);
+    } finally {
+      fs.rmSync(temp, { force: true });
+    }
   }
 
-  const list = (): WeeklyBackup[] => (fs.existsSync(weekly) ? fs.readdirSync(weekly) : []).filter(f => WEEKLY.test(f)).sort().reverse()
-    .map(name => ({ name, date: WEEKLY.exec(name)![1], size: fs.statSync(path.join(weekly, name)).size }));
+  const list = (): WeeklyBackup[] =>
+    (fs.existsSync(weekly) ? fs.readdirSync(weekly) : [])
+      .filter(f => WEEKLY.test(f))
+      .sort()
+      .reverse()
+      .map(name => ({ name, date: WEEKLY.exec(name)![1], size: fs.statSync(path.join(weekly, name)).size }));
 
   function daily(day: string) {
     const target = path.join(folder, `ledger-${day}.db`);
     if (fs.existsSync(target)) return;
     copyTo(target);
-    for (const f of fs.readdirSync(folder).filter(f => /^ledger-.*\.db$/.test(f)).sort().slice(0, -KEEP_DAILY)) fs.unlinkSync(path.join(folder, f));
+    for (const f of fs
+      .readdirSync(folder)
+      .filter(f => /^ledger-.*\.db$/.test(f))
+      .sort()
+      .slice(0, -KEEP_DAILY))
+      fs.unlinkSync(path.join(folder, f));
   }
 
   // Due once the latest Sunday has no zip. If the PC was off that day, it is made at the next chance.
@@ -105,7 +135,8 @@ export default function backups(store: Omit<Store, 'backups'>, key: Buffer) {
     if (!store.get('SELECT 1 FROM loans')) return;
     const sunday = addDays(day, -new Date(day + 'T00:00:00Z').getUTCDay());
     if (list().some(b => b.date >= sunday)) return;
-    const target = path.join(weekly, `sau-din-weekly-${day}.zip`), part = target + '.part';
+    const target = path.join(weekly, `sau-din-weekly-${day}.zip`),
+      part = target + '.part';
     const data = await makeZip();
     fs.mkdirSync(weekly, { recursive: true });
     fs.writeFileSync(part, data, { mode: 0o600 });
@@ -114,21 +145,28 @@ export default function backups(store: Omit<Store, 'backups'>, key: Buffer) {
   }
 
   return {
-    list, makeZip,
+    list,
+    makeZip,
     problem: () => problem,
-    read(name: string) { return list().some(b => b.name === name) ? fs.readFileSync(path.join(weekly, name)) : null; },
+    read(name: string) {
+      return list().some(b => b.name === name) ? fs.readFileSync(path.join(weekly, name)) : null;
+    },
     // Called at the start and every hour.
     run(day = today()) {
       running ??= (async () => {
-        try { daily(day); await week(day); problem = null; }
-        catch (x) {
+        try {
+          daily(day);
+          await week(day);
+          problem = null;
+        } catch (x) {
           const e = x as NodeJS.ErrnoException;
           problem = e.code === 'ENOSPC' || /disk is full/i.test(e.message) ? 'The disk is full. Free some space on the office computer.' : e.message;
           console.error('Backup failed:', e.message);
+        } finally {
+          running = null;
         }
-        finally { running = null; }
       })();
       return running;
     },
   };
-};
+}
