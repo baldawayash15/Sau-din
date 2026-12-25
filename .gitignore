@@ -5,3 +5,6 @@ Reset lender password.bat
 Setup guide.txt
 Start Demo.bat
 Start.bat
+.env
+.env.*
+*.key
