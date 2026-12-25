@@ -4,19 +4,45 @@ class Problem extends Error {
   status: number;
   field?: string;
   borrower_id?: number;
-  constructor(status: number, message: string, field?: string) { super(message); this.status = status; this.field = field; }
+  constructor(status: number, message: string, field?: string) {
+    super(message);
+    this.status = status;
+    this.field = field;
+  }
 }
-const bad: (message: string, field?: string) => never = (message, field) => { throw new Problem(400, message, field); };
+const bad: (message: string, field?: string) => never = (message, field) => {
+  throw new Problem(400, message, field);
+};
 
 // Aadhaar's built-in check digit (Verhoeff): catches one wrong digit or two swapped ones.
-const D = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],
-  [5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]];
-const P = [[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],
-  [9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]];
+const D = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],
+  [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
+  [3, 4, 0, 1, 2, 8, 9, 5, 6, 7],
+  [4, 0, 1, 2, 3, 9, 5, 6, 7, 8],
+  [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+  [6, 5, 9, 8, 7, 1, 0, 4, 3, 2],
+  [7, 6, 5, 9, 8, 2, 1, 0, 4, 3],
+  [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
+  [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+];
+const P = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [1, 5, 7, 6, 2, 8, 3, 0, 9, 4],
+  [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
+  [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
+  [9, 4, 5, 3, 1, 2, 6, 8, 7, 0],
+  [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+  [2, 7, 9, 3, 8, 0, 6, 4, 1, 5],
+  [7, 0, 4, 6, 9, 1, 3, 2, 5, 8],
+];
 const verhoeffOk = (s: string) => [...s].reverse().reduce((c, ch, i) => D[c][P[i % 8][+ch]], 0) === 0;
 
 const text = (v: unknown, field: string, label: string, max = 200, min = 1) => {
-  const s = String(v ?? '').trim().replace(/[ \t]+/g, ' ');
+  const s = String(v ?? '')
+    .trim()
+    .replace(/[ \t]+/g, ' ');
   if (s.length < min) bad(min > 1 ? `${label} needs at least ${min} characters.` : `Enter the ${label.toLowerCase()}.`, field);
   if (s.length > max) bad(`${label} can have at most ${max} characters.`, field);
   return s;
@@ -34,8 +60,8 @@ function mobile(v: unknown, field: string, label: string, optional?: boolean) {
 
 const date = (v: unknown, field: string, label: string) => {
   const s = String(v ?? '');
-  if (!/^\d{4}-\d\d-\d\d$/.test(s) || Number.isNaN(Date.parse(s + 'T00:00:00Z')) ||
-      new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) !== s) bad(`Enter the ${label.toLowerCase()}.`, field);
+  if (!/^\d{4}-\d\d-\d\d$/.test(s) || Number.isNaN(Date.parse(s + 'T00:00:00Z')) || new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) !== s)
+    bad(`Enter the ${label.toLowerCase()}.`, field);
   return s;
 };
 
@@ -60,7 +86,9 @@ const aadhaar = (v: unknown, mode: string) => {
 };
 
 const pan = (v: unknown) => {
-  const s = String(v ?? '').replace(/\s/g, '').toUpperCase();
+  const s = String(v ?? '')
+    .replace(/\s/g, '')
+    .toUpperCase();
   if (!s) return null;
   if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(s)) bad('PAN must look like ABCDE1234F.', 'pan');
   return s;
@@ -81,11 +109,13 @@ const password = (v: unknown, field = 'password') => {
 };
 
 const loginId = (v: unknown) => {
-  const s = String(v ?? '').trim().toLowerCase();
+  const s = String(v ?? '')
+    .trim()
+    .toLowerCase();
   if (!/^[a-z0-9._-]{3,30}$/.test(s)) bad('Login ID needs 3 to 30 letters or numbers, with no spaces.', 'login_id');
   return s;
 };
 
-const clientId = (v: unknown) => typeof v === 'string' && /^[\w-]{16,64}$/.test(v) ? v : bad('Please reload the app and try again.');
+const clientId = (v: unknown) => (typeof v === 'string' && /^[\w-]{16,64}$/.test(v) ? v : bad('Please reload the app and try again.'));
 
 export { Problem, bad, text, mobile, date, dob, aadhaar, pan, rupees, password, loginId, clientId, verhoeffOk, addDays };

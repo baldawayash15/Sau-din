@@ -4,7 +4,10 @@ import type { User } from './types.ts';
 import { promisify } from 'node:util';
 const scrypt = promisify<crypto.BinaryLike, crypto.BinaryLike, number, Buffer>(crypto.scrypt);
 
-export interface Session { token: string; maxAge: number }
+export interface Session {
+  token: string;
+  maxAge: number;
+}
 
 const sha = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 const DAYS = 86400000;
@@ -32,8 +35,14 @@ function sessions(store: Store) {
     },
     find(token: string | undefined): User | null {
       if (!token) return null;
-      return store.get<User>(`SELECT u.id, u.role, u.name, u.login_id FROM sessions s JOIN users u ON u.id = s.user_id
-        WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`, sha(token), Date.now()) || null;
+      return (
+        store.get<User>(
+          `SELECT u.id, u.role, u.name, u.login_id FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`,
+          sha(token),
+          Date.now(),
+        ) || null
+      );
     },
     end: (token: string | undefined) => token && store.run('DELETE FROM sessions WHERE token_hash = ?', sha(token)),
     endAll: (userId: number) => store.run('DELETE FROM sessions WHERE user_id = ?', userId),
@@ -47,13 +56,17 @@ function limiter(max: number, waitMs: number) {
     wait(key: string) {
       const e = seen.get(key);
       if (!e) return 0;
-      if (Date.now() > e.until) { seen.delete(key); return 0; }
+      if (Date.now() > e.until) {
+        seen.delete(key);
+        return 0;
+      }
       return e.n >= max ? Math.ceil((e.until - Date.now()) / 60000) : 0;
     },
     fail(key: string) {
       if (seen.size > 5000) for (const [k, e] of seen) if (Date.now() > e.until) seen.delete(k);
       const e = seen.get(key) || { n: 0, until: 0 };
-      e.n++; e.until = Date.now() + waitMs;
+      e.n++;
+      e.until = Date.now() + waitMs;
       seen.set(key, e);
     },
     clear: (key: string) => seen.delete(key),
