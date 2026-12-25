@@ -1,4 +1,7 @@
-# On a cloud server: DOMAIN=loans.example.com docker compose up -d --build
+# On a cloud server behind an HTTPS gateway, with .env containing:
+#   DOMAIN=loans.example.com
+#   GATEWAY_IP=<IP of the gateway that forwards to this server>
+# then: docker compose up -d --build
 services:
   app:
     build: .
@@ -8,10 +11,10 @@ services:
   web:
     image: caddy:2
     restart: unless-stopped
-    command: caddy reverse-proxy --from ${DOMAIN:?set DOMAIN to your web address} --to app:8080
-    ports: ['80:80', '443:443']
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN to your web address}
+      GATEWAY_IP: ${GATEWAY_IP:?set GATEWAY_IP to the IP of the HTTPS gateway in front of this server}
+    ports: ['80:80']
     volumes:
-      - caddy:/data
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
     depends_on: [app]
-volumes:
-  caddy:

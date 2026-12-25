@@ -1,0 +1,24 @@
+# This server sits behind an HTTPS gateway (another reverse proxy) at GATEWAY_IP.
+# Visitors use HTTPS to the gateway; the gateway talks plain HTTP to this server
+# on port 80. Caddy here does no HTTPS and no redirects.
+
+{
+	servers {
+		# Believe the X-Forwarded-* headers only when they come from the gateway.
+		trusted_proxies static {$GATEWAY_IP}
+	}
+}
+
+http://{$DOMAIN} {
+	# Only the gateway may connect. Anyone hitting this server's IP directly
+	# could otherwise fake their IP and dodge the app's login limits.
+	@notGateway not remote_ip {$GATEWAY_IP}
+	abort @notGateway
+
+	reverse_proxy app:8080 {
+		# Hand the app exactly one address: the real visitor, as the gateway saw it.
+		header_up X-Forwarded-For {client_ip}
+		# The app prefers this header; drop it so visitors cannot forge it.
+		header_up -Cf-Connecting-Ip
+	}
+}
