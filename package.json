@@ -4,12 +4,18 @@
   "private": true,
   "description": "100-day loan and daily collection book",
   "main": "server.js",
+  "type": "module",
   "scripts": {
     "start": "node server.js",
     "demo": "node server.js --demo",
-    "test": "node --test"
+    "test": "node --test",
+    "check": "tsc && tsc -p tsconfig.web.json && tsc -p tsconfig.sw.json"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": "^22.20 || >=24.8"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2"
   }
 }

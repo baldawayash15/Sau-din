@@ -1,7 +1,10 @@
 // Keeps a copy of the app's screens on the phone so it opens without signal.
 // Money records are never cached here.
-const CACHE = 'saudin-17';
-const SHELL = ['/', '/app.css', '/app.js', '/ui.js', '/shared.js', '/office.js', '/agent.js', '/manifest.json', '/icon-192.png',
+// This file runs in a service worker, not in a page.
+declare const self: ServiceWorkerGlobalScope;
+
+const CACHE = 'saudin-19';
+const SHELL = ['/', '/app.css', '/app.js', '/ui.js', '/shared.js', '/office.js', '/dashboard.js', '/agent.js', '/manifest.json', '/icon-192.png',
   '/fonts/anek-devanagari-latin-wdth-normal.woff2', '/fonts/anek-devanagari-latin-ext-wdth-normal.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(

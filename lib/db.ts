@@ -1,8 +1,24 @@
-'use strict';
-const { DatabaseSync } = require('node:sqlite');
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
+import { DatabaseSync, type SQLInputValue, type StatementResultingChanges, type StatementSync } from 'node:sqlite';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import backups, { type Backups } from './backup.ts';
+
+// The type given to get() and all() says what the query returns. SQLite does not check it, so keep it true to the SQL.
+export interface Store {
+  db: DatabaseSync;
+  dir: string;
+  get<T = unknown>(sql: string, ...p: SQLInputValue[]): T | undefined;
+  all<T>(sql: string, ...p: SQLInputValue[]): T[];
+  run(sql: string, ...p: SQLInputValue[]): StatementResultingChanges;
+  tx<T>(fn: () => T): T;
+  setting(k: string, fallback?: string): string;
+  setSetting(k: string, v: string): void;
+  seal(text: string): string;
+  unseal(b64: string): string;
+  fingerprint(text: string): string;
+  backups: Backups;
+}
 
 // daily:   `total` is paid back in equal parts over `days`.
 // monthly: `monthly` interest every month, then the whole `principal` at the end.
@@ -141,20 +157,20 @@ CREATE VIEW loan_view AS
 `;
 
 // Keeps a full copy of the records in backups/ before an update changes them.
-function copyBeforeUpdate(db, dir) {
+function copyBeforeUpdate(db: DatabaseSync, dir: string) {
   const folder = path.join(dir, 'backups');
   fs.mkdirSync(folder, { recursive: true });
   db.prepare('VACUUM INTO ?').run(path.join(folder, `before-update-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.db`));
 }
 
 // Brings records made by an older version of the app up to date. Runs once, all or nothing.
-function upgrade(db, dir) {
-  const has = (table, col) => db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(col);
+function upgrade(db: DatabaseSync, dir: string) {
+  const has = (table: string, col: string) => db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(col);
   if (!has('loans', 'id') || has('loans', 'kind')) return;
   copyBeforeUpdate(db, dir);
   db.exec('PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE');
   try {
-    const count = t => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(principal), 0) s FROM ${t}`).get();
+    const count = (t: string) => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(principal), 0) s FROM ${t}`).get() as { n: number; s: number };
     const before = count('loans');
     const cols = 'id, borrower_id, given_by, total, principal, interest, daily, days, start_date, status, client_id, created_at';
     db.exec(`DROP VIEW IF EXISTS loan_view; DROP VIEW IF EXISTS live_collections;
@@ -170,23 +186,23 @@ function upgrade(db, dir) {
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
-    throw new Error(`The update could not be finished and your records were not changed. ${e.message}`);
+    throw new Error(`The update could not be finished and your records were not changed. ${(e as Error).message}`);
   }
 }
 
 // Older versions counted everything an agent collected as handed to the office at once, with one cash entry per collection.
 // Now only the lent amount is; the interest stays with the agent until the office receives it. This swaps the old entries
 // for one entry per agent, so the cash each agent holds is the same before and after. Runs once, all or nothing.
-function handOverOldCollections(db, dir) {
+function handOverOldCollections(db: DatabaseSync, dir: string) {
   if (!db.prepare('SELECT 1 FROM cash_moves WHERE collection_id IS NOT NULL LIMIT 1').get()) return;
   copyBeforeUpdate(db, dir);
-  const sum = (sql, ...p) => db.prepare(sql).get(...p).n;
-  const moves = (kind, id) => sum('SELECT COALESCE(SUM(amount), 0) n FROM cash_moves WHERE kind = ? AND agent_id = ?', kind, id);
-  const got = (col, id) => sum(`SELECT COALESCE(SUM(${col}), 0) n FROM live_collections WHERE office_cash = 0 AND agent_id = ?`, id);
-  const lent = id => sum("SELECT COALESCE(SUM(principal), 0) n FROM loans WHERE office_cash = 0 AND status <> 'cancelled' AND given_by = ?", id);
+  const sum = (sql: string, ...p: SQLInputValue[]) => (db.prepare(sql).get(...p) as { n: number }).n;
+  const moves = (kind: string, id: number) => sum('SELECT COALESCE(SUM(amount), 0) n FROM cash_moves WHERE kind = ? AND agent_id = ?', kind, id);
+  const got = (col: string, id: number) => sum(`SELECT COALESCE(SUM(${col}), 0) n FROM live_collections WHERE office_cash = 0 AND agent_id = ?`, id);
+  const lent = (id: number) => sum("SELECT COALESCE(SUM(principal), 0) n FROM loans WHERE office_cash = 0 AND status <> 'cancelled' AND given_by = ?", id);
   db.exec('BEGIN IMMEDIATE');
   try {
-    const agents = db.prepare('SELECT agent_id id, SUM(amount) handed, MAX(date) last FROM cash_moves WHERE collection_id IS NOT NULL GROUP BY agent_id').all();
+    const agents = db.prepare('SELECT agent_id id, SUM(amount) handed, MAX(date) last FROM cash_moves WHERE collection_id IS NOT NULL GROUP BY agent_id').all() as { id: number; handed: number; last: string }[];
     const old = new Map(agents.map(a => [a.id, moves('given', a.id) + got('amount', a.id) - lent(a.id) - moves('returned', a.id)]));
     const add = db.prepare('INSERT INTO cash_moves (agent_id, date, kind, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?)');
     for (const a of agents) {
@@ -201,11 +217,11 @@ function handOverOldCollections(db, dir) {
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
-    throw new Error(`The update could not be finished and your records were not changed. ${e.message}`);
+    throw new Error(`The update could not be finished and your records were not changed. ${(e as Error).message}`);
   }
 }
 
-function open(dir) {
+function open(dir: string): Store {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'ledger.db');
   const db = new DatabaseSync(file);
@@ -235,24 +251,25 @@ function open(dir) {
   if (key.length !== 32) throw new Error('The Aadhaar key must be 64 hex characters.');
   const hashKey = crypto.createHmac('sha256', key).update('aadhaar-lookup').digest();
 
-  const cache = new Map();
-  const q = sql => {
-    if (!cache.has(sql)) cache.set(sql, db.prepare(sql));
-    return cache.get(sql);
+  const cache = new Map<string, StatementSync>();
+  const q = (sql: string) => {
+    let s = cache.get(sql);
+    if (!s) cache.set(sql, s = db.prepare(sql));
+    return s;
   };
 
-  const store = {
+  const base: Omit<Store, 'backups'> = {
     db, dir,
-    get: (sql, ...p) => q(sql).get(...p),
-    all: (sql, ...p) => q(sql).all(...p),
+    get: <T>(sql: string, ...p: SQLInputValue[]) => q(sql).get(...p) as T | undefined,
+    all: <T>(sql: string, ...p: SQLInputValue[]) => q(sql).all(...p) as T[],
     run: (sql, ...p) => q(sql).run(...p),
     tx(fn) {
       db.exec('BEGIN IMMEDIATE');
       try { const r = fn(); db.exec('COMMIT'); return r; }
       catch (e) { db.exec('ROLLBACK'); throw e; }
     },
-    setting: (k, fallback = '') => store.get('SELECT value FROM settings WHERE key = ?', k)?.value ?? fallback,
-    setSetting: (k, v) => store.run(
+    setting: (k, fallback = '') => base.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', k)?.value ?? fallback,
+    setSetting: (k, v) => base.run(
       'INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, v),
 
     seal(text) {
@@ -269,7 +286,7 @@ function open(dir) {
     },
     fingerprint: text => crypto.createHmac('sha256', hashKey).update(text).digest('hex'),
   };
-  store.backups = require('./backup')(store, key);
+  const store: Store = Object.assign(base, { backups: backups(base, key) });
 
   if (!store.get('SELECT 1 FROM plans')) {
     for (const t of [10000, 15000, 20000, 25000, 30000, 50000]) {
@@ -280,4 +297,4 @@ function open(dir) {
   return store;
 }
 
-module.exports = { open };
+export { open };

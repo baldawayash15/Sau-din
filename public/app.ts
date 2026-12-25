@@ -1,4 +1,4 @@
-import { $, $$, html, api, ApiError, field, onSubmit, session, go, toast, credit } from './ui.js';
+import { $, $$, box, fill, html, api, ApiError, field, onSubmit, session, go, toast, credit, type Me, type Page, type Safe } from './ui.js';
 import * as office from './office.js';
 import * as agent from './agent.js';
 
@@ -6,19 +6,22 @@ const root = $('#app');
 // The Android app adds this to the browser name. Its native side answers saudin: links.
 const inApp = /\bSauDinApp\//.test(navigator.userAgent);
 const changeAddress = () => inApp ? html`<p class="note"><a href="saudin:address">Change web address</a></p>` : '';
-const remember = me => { try { me ? localStorage.setItem('me', JSON.stringify(me)) : localStorage.removeItem('me'); } catch {} };
-const recall = () => { try { return JSON.parse(localStorage.getItem('me')); } catch { return null; } };
+const remember = (me: Me | null) => { try { me ? localStorage.setItem('me', JSON.stringify(me)) : localStorage.removeItem('me'); } catch {} };
+const recall = (): Me | null => { try { return JSON.parse(localStorage.getItem('me') ?? 'null'); } catch { return null; } };
+
+/** One half of the app: the office, or the agent’s phone. */
+interface Side { frame(me: Me): Safe; routes: Page[]; start?(): void }
 
 async function boot() {
   try {
-    session.me = await api('GET', '/me');
+    session.me = await api<Me>('GET', '/me');
     if (session.me.user?.role === 'agent') remember(session.me); else remember(null);
-  } catch (e) {
-    const saved = recall();
+  } catch (x) {
+    const e = x as ApiError, saved = recall();
     if (e.status === 0 && saved) session.me = saved;
     else {
-      root.innerHTML = html`<main class="cover"><div class="label"><h1>Cannot reach the office</h1><p>${e.message}</p>
-        <div class="actions"><button class="btn main" id="again">Try again</button></div>${changeAddress()}</div>${credit}</main>`;
+      fill(root, html`<main class="cover"><div class="label"><h1>Cannot reach the office</h1><p>${e.message}</p>
+        <div class="actions"><button class="btn main" id="again">Try again</button></div>${changeAddress()}</div>${credit}</main>`);
       $('#again').onclick = boot;
       return;
     }
@@ -27,8 +30,8 @@ async function boot() {
   document.title = session.me.business;
   if (!user) { session.me.needs_setup ? setupScreen() : loginScreen(); return; }
   if (/^#\/setup/.test(location.hash)) history.replaceState(null, '', '#/');
-  const side = user.role === 'lender' ? office : agent;
-  root.innerHTML = side.frame(session.me);
+  const side: Side = user.role === 'lender' ? office : agent;
+  fill(root, side.frame(session.me));
   side.start?.();
   route = router(side);
   route();
@@ -36,9 +39,9 @@ async function boot() {
 
 let route = () => {};
 addEventListener('hashchange', () => route());
-addEventListener('logged-out', () => { if (session.me?.user) { session.me = null; boot(); } });
+addEventListener('logged-out', () => { if (session.me?.user) { session.me = null as unknown as Me; boot(); } });
 
-function router(side) {
+function router(side: Side) {
   let turn = 0;
   return async () => {
     const mine = ++turn;
@@ -50,25 +53,26 @@ function router(side) {
     $$('nav a').forEach(a => a.getAttribute('href') === '#' + hit.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
     main.setAttribute('aria-busy', 'true');
     try {
-      const view = await hit.fn(...hit.m.slice(1), query);
+      const view = await hit.fn(...hit.m!.slice(1), query);
       if (mine !== turn) return;
       main.onclick = null;
-      main.innerHTML = view.body;
+      fill(main, view.body);
       if (view.mount) view.mount(main);
-    } catch (e) {
+    } catch (x) {
+      const e = x as Error & { status?: number };
       if (mine !== turn) return;
       if (!(e instanceof ApiError)) console.error(e);
       if (e.status === 401) return;
-      main.innerHTML = html`<div class="empty"><h1>${e.status === 0 ? 'No connection' : 'This page did not open'}</h1>
+      fill(main, html`<div class="empty"><h1>${e.status === 0 ? 'No connection' : 'This page did not open'}</h1>
         <p>${e instanceof ApiError ? e.message : 'Something went wrong. Try again.'}</p>
-        <div class="actions"><button class="btn main" id="again">Try again</button></div></div>`;
+        <div class="actions"><button class="btn main" id="again">Try again</button></div></div>`);
       $('#again').onclick = () => route();
     } finally { if (mine === turn) main.removeAttribute('aria-busy'); }
     scrollTo(0, 0);
   };
 }
 
-const cover = (title, body) => { root.innerHTML = html`<main class="cover"><form class="label"><h1>${title}</h1>${body}</form>${credit}</main>`; return $('form', root); };
+const cover = (title: string, body: Safe) => { fill(root, html`<main class="cover"><form class="label"><h1>${title}</h1>${body}</form>${credit}</main>`); return $<HTMLFormElement>('form', root); };
 
 function loginScreen() {
   const { business, demo } = session.me;
@@ -78,7 +82,7 @@ function loginScreen() {
     <div class="actions"><button class="btn main">Log in</button></div>
     ${demo ? html`<p class="note">Demo data. Log in as <b>lender</b> to see the office, or <b>ravi</b> to see an agent’s phone. The password for both is <b>demo1234</b>.</p>` : ''}${changeAddress()}`);
   onSubmit(f, async d => { await api('POST', '/login', d); history.replaceState(null, '', '#/'); await boot(); });
-  f.elements.login_id.focus();
+  box(f, 'login_id').focus();
 }
 
 function setupScreen() {
