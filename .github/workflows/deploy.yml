@@ -39,7 +39,7 @@ jobs:
           ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes \
             "$VPS_USER@$VPS_HOST" bash -s -- "$GITHUB_SHA" <<'REMOTE'
           set -eu
-          cd ~/Sau-din
+          cd ~/sau-din
           git fetch origin main
           git merge --ff-only "$1"
           docker compose up -d --build </dev/null
