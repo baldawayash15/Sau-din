@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 160,
+  "singleQuote": true,
+  "arrowParens": "avoid",
+  // The html`` templates are the screens. Changing the spaces inside them could change what people see.
+  "embeddedLanguageFormatting": "off",
+  "sortPackageJson": false,
+  "ignorePatterns": ["node_modules", "*.md", "*.html"]
+}
