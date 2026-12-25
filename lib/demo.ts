@@ -1,8 +1,10 @@
-'use strict';
 // Made-up people and loans, so the app can be tried without entering anything real.
 // Demo Aadhaar numbers start with 1, which UIDAI never issues.
-const { hashPassword } = require('./auth');
-const M = require('./money');
+import { hashPassword } from './auth.ts';
+import * as M from './money.ts';
+import type { SQLInputValue } from 'node:sqlite';
+import type { Store } from './db.ts';
+import type { CashKind, Role } from './types.ts';
 
 const AGENTS = [['Ravi Shinde', 'ravi'], ['Suresh Pawar', 'suresh'], ['Meena Jadhav', 'meena'], ['Imran Shaikh', 'imran'], ['Kiran More', 'kiran']];
 const FIRST = ['Anita', 'Prakash', 'Lata', 'Ganesh', 'Farida', 'Vijay', 'Sunita', 'Mahesh', 'Rekha', 'Santosh', 'Asha', 'Dilip', 'Nasreen', 'Balu', 'Kavita', 'Ramesh', 'Shobha', 'Arjun', 'Usha', 'Salim'];
@@ -10,31 +12,31 @@ const LAST = ['Kale', 'Gaikwad', 'Yadav', 'Chavan', 'Khan', 'Salunkhe', 'Bhosale
 const PLACE = ['Vegetable stall 14, Mandai Market', 'Tea stall, Bus Stand Road', 'Tailoring shop, Shivaji Chowk', 'Flower stall, Temple Lane', 'Kirana shop, Station Road',
   'Cycle repair, Nehru Nagar', 'Fruit cart, Gandhi Chowk', 'Mobile shop, Main Bazaar', 'Snack cart, College Road', 'Chappal shop, Old Market'];
 
-module.exports = async function seed(store) {
-  const { get, run, tx } = store;
+export default async function seed(store: Store) {
+  const { run, tx } = store;
   if (store.setting('demo_version') === '5') return;
   // Demo data from an older version of the app is replaced, so new features have something to show.
   tx(() => { for (const t of ['activity', 'sessions', 'expenses', 'cash_moves', 'collections', 'loans', 'borrowers', 'users']) run(`DELETE FROM ${t}`); store.setSetting('demo_version', '5'); });
   const pass = await hashPassword('demo1234');
   let s = 20;
   const rnd = () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; };
-  const pick = a => a[Math.floor(rnd() * a.length)];
+  const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)];
   const day = M.today(), at = new Date().toISOString();
-  const add = (sql, ...p) => Number(run(sql, ...p).lastInsertRowid);
+  const add = (sql: string, ...p: SQLInputValue[]) => Number(run(sql, ...p).lastInsertRowid);
 
   tx(() => {
     store.setSetting('business', 'Shree Finance');
-    const user = (role, name, id, mobile) => add('INSERT INTO users (role, name, login_id, mobile, pass_hash, created_at) VALUES (?,?,?,?,?,?)', role, name, id, mobile, pass, at);
+    const user = (role: Role, name: string, id: string, mobile: string) => add('INSERT INTO users (role, name, login_id, mobile, pass_hash, created_at) VALUES (?,?,?,?,?,?)', role, name, id, mobile, pass, at);
     user('lender', 'Demo Lender', 'lender', '6000000000');
     let n = 0, e = 0;
-    const used = new Set();
-    const agentIds = [];
+    const used = new Set<string>();
+    const agentIds: number[] = [];
     AGENTS.forEach(([name, id], ai) => {
       const agent = agentIds[ai] = user('agent', name, id, '60000000' + (10 + ai));
       let lentOut = 0, gotInterest = 0;
       for (let i = 0; i < 8 + (ai % 3); i++) {
         n++;
-        let who; do who = pick(FIRST) + ' ' + pick(LAST); while (used.has(who)); used.add(who);
+        let who: string; do who = pick(FIRST) + ' ' + pick(LAST); while (used.has(who)); used.add(who);
         const aad = '1' + String(10000000000 + Math.floor(rnd() * 8.9e10)).slice(0, 11);
         const b = add(`INSERT INTO borrowers (agent_id, name, dob, address, aadhaar_enc, aadhaar_hash, aadhaar_last4, aadhaar_consent_at, pan, mobile, alt_mobile, created_at)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, agent, who, `${1965 + Math.floor(rnd() * 35)}-0${1 + Math.floor(rnd() * 9)}-1${Math.floor(rnd() * 9)}`,
@@ -63,14 +65,14 @@ module.exports = async function seed(store) {
         if (paid >= total) run("UPDATE loans SET status = 'closed' WHERE id = ?", loan);
       }
       const given = Math.ceil(lentOut / 1e6) * 1e6;
-      const cash = (d, kind, amount) => add('INSERT INTO cash_moves (agent_id, date, kind, amount, created_at) VALUES (?,?,?,?,?)', agent, M.addDays(day, d), kind, amount, at);
+      const cash = (d: number, kind: CashKind, amount: number) => add('INSERT INTO cash_moves (agent_id, date, kind, amount, created_at) VALUES (?,?,?,?,?)', agent, M.addDays(day, d), kind, amount, at);
       cash(-105, 'given', given);
       const back = Math.floor((given - lentOut + gotInterest) / 100000) * 100000 - 200000;
       if (back > 0) { cash(-30, 'returned', Math.floor(back / 200000) * 100000); cash(-1, 'returned', back - Math.floor(back / 200000) * 100000); }
     });
 
     // Monthly interest loans: one on time with interest due today, one a month behind, one fully returned.
-    [['Harish Oswal', 0, 4, 3, false], ['Vandana Kulkarni', 1, 3, 1, false], ['Yusuf Attar', 2, 2, 2, true]].forEach(([who, ai, age, months, closed], i) => {
+    ([['Harish Oswal', 0, 4, 3, false], ['Vandana Kulkarni', 1, 3, 1, false], ['Yusuf Attar', 2, 2, 2, true]] as const).forEach(([who, ai, age, months, closed], i) => {
       const agent = agentIds[ai], lakh = 10000000, tenK = 1000000, aad = '19999999900' + i;
       const start = M.addDays(M.addMonths(day, -age), i === 0 ? 0 : -5);
       const b = add(`INSERT INTO borrowers (agent_id, name, dob, address, aadhaar_enc, aadhaar_hash, aadhaar_last4, aadhaar_consent_at, pan, mobile, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
@@ -94,7 +96,7 @@ module.exports = async function seed(store) {
 
     const first = day.slice(0, 8) + '01';
     for (const [d, c, rupees, note] of [[M.addMonths(first, -1), 'rent', 8000, null], [M.addMonths(first, -1), 'salary', 12000, 'Office assistant'], [M.addDays(first, -20), 'emi', 6500, 'Two-wheeler loan'],
-      [first, 'rent', 8000, null], [first, 'salary', 12000, 'Office assistant'], [first, 'other', 850, 'Receipt books and printing'], [day, 'emi', 6500, 'Two-wheeler loan']]) {
+      [first, 'rent', 8000, null], [first, 'salary', 12000, 'Office assistant'], [first, 'other', 850, 'Receipt books and printing'], [day, 'emi', 6500, 'Two-wheeler loan']] as [string, string, number, string | null][]) {
       add('INSERT INTO expenses (date, category, amount, note, created_at) VALUES (?,?,?,?,?)', d, c, rupees * 100, note, at);
     }
   });

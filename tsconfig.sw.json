@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["es2024", "webworker"], "module": "esnext", "moduleResolution": "bundler", "moduleDetection": "force", "types": [] },
+  "include": ["public/sw.ts"],
+  "exclude": []
+}

@@ -1,13 +1,14 @@
-'use strict';
 // Backups. A daily copy of the records, a weekly zip every Sunday, and a zip on demand.
 // Each zip holds a complete "data" folder, so putting one back is only a matter of copying that folder.
-const fs = require('node:fs');
-const path = require('node:path');
-const zlib = require('node:zlib');
-const crypto = require('node:crypto');
-const { promisify } = require('node:util');
-const { DatabaseSync } = require('node:sqlite');
-const { today, addDays } = require('./money');
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
+import { promisify } from 'node:util';
+import { DatabaseSync } from 'node:sqlite';
+import { today, addDays } from './money.ts';
+import type { Store } from './db.ts';
+import type { WeeklyBackup } from './types.ts';
 const deflate = promisify(zlib.deflateRaw);
 
 const KEEP_DAILY = 30, KEEP_WEEKLY = 12;
@@ -36,11 +37,11 @@ KEEP THIS FILE PRIVATE
 `.replace(/\n/g, '\r\n');
 
 // A plain zip that Windows opens by itself.
-async function zip(files) {
+async function zip(files: [name: string, data: Buffer][]) {
   const t = new Date(Date.now() + 19800000);   // Indian time, shown as the date of each file
   const time = (t.getUTCHours() << 11) | (t.getUTCMinutes() << 5) | (t.getUTCSeconds() >> 1);
   const date = ((t.getUTCFullYear() - 1980) << 9) | ((t.getUTCMonth() + 1) << 5) | t.getUTCDate();
-  const body = [], index = [];
+  const body: Buffer[] = [], index: Buffer[] = [];
   let at = 0;
   for (const [name, data] of files) {
     const n = Buffer.from(name), packed = await deflate(data);
@@ -61,18 +62,20 @@ async function zip(files) {
   return Buffer.concat([...body, dir, Buffer.from('PK\x05\x06'), end]);
 }
 
-module.exports = function backups(store, key) {
+export type Backups = ReturnType<typeof backups>;
+
+export default function backups(store: Omit<Store, 'backups'>, key: Buffer) {
   const folder = path.join(store.dir, 'backups'), weekly = path.join(folder, 'weekly');
-  let problem = null, running = null;
+  let problem: string | null = null, running: Promise<void> | null = null;
 
   // Copies the records while the app keeps running, and proves the copy opens before trusting it.
-  function copyTo(target) {
+  function copyTo(target: string) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     const part = `${target}.${crypto.randomBytes(4).toString('hex')}.part`;
     try {
       store.db.prepare('VACUUM INTO ?').run(part);
       const copy = new DatabaseSync(part, { readOnly: true });
-      const state = Object.values(copy.prepare('PRAGMA quick_check').get())[0];
+      const state = Object.values(copy.prepare('PRAGMA quick_check').get() ?? {})[0];
       copy.close();
       if (state !== 'ok') throw new Error('The copy did not pass its check: ' + state);
       fs.renameSync(part, target);
@@ -87,10 +90,10 @@ module.exports = function backups(store, key) {
     } finally { fs.rmSync(temp, { force: true }); }
   }
 
-  const list = () => (fs.existsSync(weekly) ? fs.readdirSync(weekly) : []).filter(f => WEEKLY.test(f)).sort().reverse()
-    .map(name => ({ name, date: WEEKLY.exec(name)[1], size: fs.statSync(path.join(weekly, name)).size }));
+  const list = (): WeeklyBackup[] => (fs.existsSync(weekly) ? fs.readdirSync(weekly) : []).filter(f => WEEKLY.test(f)).sort().reverse()
+    .map(name => ({ name, date: WEEKLY.exec(name)![1], size: fs.statSync(path.join(weekly, name)).size }));
 
-  function daily(day) {
+  function daily(day: string) {
     const target = path.join(folder, `ledger-${day}.db`);
     if (fs.existsSync(target)) return;
     copyTo(target);
@@ -98,7 +101,7 @@ module.exports = function backups(store, key) {
   }
 
   // Due once the latest Sunday has no zip. If the PC was off that day, it is made at the next chance.
-  async function week(day) {
+  async function week(day: string) {
     if (!store.get('SELECT 1 FROM loans')) return;
     const sunday = addDays(day, -new Date(day + 'T00:00:00Z').getUTCDay());
     if (list().some(b => b.date >= sunday)) return;
@@ -113,12 +116,16 @@ module.exports = function backups(store, key) {
   return {
     list, makeZip,
     problem: () => problem,
-    read(name) { return list().some(b => b.name === name) ? fs.readFileSync(path.join(weekly, name)) : null; },
+    read(name: string) { return list().some(b => b.name === name) ? fs.readFileSync(path.join(weekly, name)) : null; },
     // Called at the start and every hour.
     run(day = today()) {
       running ??= (async () => {
         try { daily(day); await week(day); problem = null; }
-        catch (e) { problem = e.code === 'ENOSPC' || /disk is full/i.test(e.message) ? 'The disk is full. Free some space on the office computer.' : e.message; console.error('Backup failed:', e.message); }
+        catch (x) {
+          const e = x as NodeJS.ErrnoException;
+          problem = e.code === 'ENOSPC' || /disk is full/i.test(e.message) ? 'The disk is full. Free some space on the office computer.' : e.message;
+          console.error('Backup failed:', e.message);
+        }
         finally { running = null; }
       })();
       return running;

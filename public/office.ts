@@ -1,17 +1,19 @@
 // The lender's side.
-import { $, html, rs, dmy, dm, longDay, todayIST, addDays, addMonths, plural, customerId, newId, api, ApiError, field, onSubmit, sheet, toast, needRupees, download, go, session, credit } from './ui.js';
+import type { AgentReply, AgentsReply, AgentTotals, AgentBook, BackupsReply, ExpenseKind, ExpensesReply, ReportReply, SettingsReply, SummaryReply } from '../lib/types.ts';
+import { $, near, html, rs, dmy, dm, longDay, todayIST, addDays, addMonths, plural, customerId, newId, api, ApiError, field, onSubmit, sheet, toast, needRupees, download, go, session, credit, type Me, type Page } from './ui.js';
+import { dashboardPage } from './dashboard.js';
 import { borrowerPage, borrowerList, editBorrower, newLoan, dailyTerms, monthlyTerms, readTerms, passwordSheet, logOut } from './shared.js';
 
-export const frame = me => html`<div class="office">
+export const frame = (me: Me) => html`<div class="office">
   <nav class="spine" aria-label="Main"><p class="brand">${me.business}</p>
-    <a href="#/">Today</a><a href="#/agents">Agents</a><a href="#/borrowers">Borrowers</a><a href="#/loans/new">New loan</a><a href="#/report">Daily report</a><a href="#/expenses">Expenses</a><a href="#/backup">Backup</a><a href="#/settings">Settings</a></nav>
+    <a href="#/">Today</a><a href="#/dashboard">Dashboard</a><a href="#/agents">Agents</a><a href="#/borrowers">Borrowers</a><a href="#/loans/new">New loan</a><a href="#/report">Daily report</a><a href="#/expenses">Expenses</a><a href="#/backup">Backup</a><a href="#/settings">Settings</a></nav>
   <div class="sheet-side"><main id="main"></main>${credit}</div></div>`;
 
-const bar = (got, due) => html`<span class="bar" role="img" aria-label="${due ? Math.round(got / due * 100) : 0}% collected"><i style="width:${due ? Math.min(100, got / due * 100) : got ? 100 : 0}%"></i></span>`;
-const fact = (label, value, note) => html`<div><dt>${label}</dt><dd>${value}${note ? html`<small>${note}</small>` : ''}</dd></div>`;
+const bar = (got: number, due: number) => html`<span class="bar" role="img" aria-label="${due ? Math.round(got / due * 100) : 0}% collected"><i style="width:${due ? Math.min(100, got / due * 100) : got ? 100 : 0}%"></i></span>`;
+const fact = (label: string, value: unknown, note?: string) => html`<div><dt>${label}</dt><dd>${value}${note ? html`<small>${note}</small>` : ''}</dd></div>`;
 
 async function home() {
-  const s = await api('GET', '/summary');
+  const s = await api<SummaryReply>('GET', '/summary');
   if (!s.agents.length) return { body: html`<div class="empty"><h1>Add your first agent</h1><p>Each agent gets a login ID and password for their own phone. They see only their own borrowers.</p><div class="actions"><a class="btn main" href="#/agents">Go to agents</a></div></div>` };
   const c = s.collected_today;
   return {
@@ -33,7 +35,7 @@ async function home() {
           <td class="r">${a.behind ? html`<span class="late">${rs(a.behind)}</span>` : 'None'}</td><td class="r">${rs(a.cash)}</td></tr>`)}</tbody></table></div></section>
       <div class="two">
         <section><h2>Furthest behind</h2>
-          ${s.behind.length ? html`<ul class="rows">${s.behind.map(l => html`<li><a href="#/borrowers/${l.borrower_id}"><span><b>${l.borrower}</b><small>${customerId(l.borrower_id)}, ${l.agent}, ${l.kind === 'monthly' ? `monthly interest due since ${dm(l.next_due)}` : l.term_over ? `ended ${dm(l.ends_on)}` : `day ${l.day_no} of ${l.days}`}</small></span><span class="late">${rs(l.behind)}</span></a></li>`)}</ul>
+          ${s.behind.length ? html`<ul class="rows">${s.behind.map(l => html`<li><a href="#/borrowers/${l.borrower_id}"><span><b>${l.borrower}</b><small>${customerId(l.borrower_id)}, ${l.agent}, ${l.kind === 'monthly' ? `monthly interest due since ${dm(l.next_due!)}` : l.term_over ? `ended ${dm(l.ends_on!)}` : `day ${l.day_no} of ${l.days}`}</small></span><span class="late">${rs(l.behind)}</span></a></li>`)}</ul>
             ${s.behind_count > s.behind.length ? html`<p class="quiet">${s.behind_count} borrowers are behind in all.</p>` : ''}`
           : html`<p class="quiet">Nobody is behind.</p>`}</section>
         <section><h2>The whole book</h2><dl class="facts book">
@@ -42,11 +44,11 @@ async function home() {
           ${fact('Interest left after expenses', rs(s.interest - s.expenses))}${fact('Lent money still out', rs(s.out))}
           ${fact('Left to collect', rs(s.to_collect), 'with interest')}</dl></section>
       </div>`,
-    mount: el => { $('#refresh', el).onclick = () => go('#/'); },
+    mount: (el: HTMLElement) => { $('#refresh', el).onclick = () => go('#/'); },
   };
 }
 
-const agentFields = (a = {}, editing) => html`
+const agentFields = (a: Partial<AgentTotals> = {}, editing = false) => html`
   ${field({ name: 'name', label: 'Name', value: a.name, autocomplete: 'off' })}
   ${field({ name: 'mobile', label: 'Mobile number', type: 'tel', inputmode: 'numeric', value: a.mobile, autocomplete: 'off' })}
   ${editing ? '' : field({ name: 'login_id', label: 'Login ID', autocapitalize: 'none', autocomplete: 'off', spellcheck: 'false', hint: 'Letters and numbers, no spaces. For example ravi.' })}
@@ -54,25 +56,26 @@ const agentFields = (a = {}, editing) => html`
   ${editing ? html`<label class="tick"><input type="checkbox" name="active" ${a.active ? 'checked' : ''}><span>This agent can log in</span></label>` : ''}`;
 
 async function agentsPage() {
-  const { agents } = await api('GET', '/agents');
-  const sum = k => agents.reduce((n, a) => n + a[k], 0);
+  const { agents } = await api<AgentsReply>('GET', '/agents');
+  type Sum = Exclude<{ [K in keyof AgentBook]: AgentBook[K] extends number ? K : never }[keyof AgentBook], undefined>;
+  const sum = (k: Sum) => agents.reduce((n, a) => n + a[k], 0);
   return {
     body: html`<header class="page"><h1>Agents</h1><div class="actions"><button class="btn main" id="add">Add agent</button></div></header>
       ${agents.length ? html`<div class="scroll"><table><thead><tr><th>Agent</th><th class="r">Running loans</th><th class="r">Cash lent</th><th class="r">Lent amount received</th><th class="r">Interest collected</th><th class="r">Total collected</th><th class="r">Left to collect</th><th class="r">Cash with agent</th></tr></thead>
         <tbody>${agents.map(a => html`<tr><td><a href="#/agents/${a.id}">${a.name}</a><small>${a.login_id}${a.active ? '' : ', login off'}</small></td><td class="r">${a.active_loans}</td><td class="r">${rs(a.lent)}</td><td class="r">${rs(a.principal_back)}</td><td class="r">${rs(a.interest)}</td><td class="r"><b>${rs(a.collected)}</b></td><td class="r">${rs(a.to_collect)}</td><td class="r">${rs(a.cash)}</td></tr>`)}</tbody>
         <tfoot><tr><th>All agents</th><td class="r">${sum('active_loans')}</td><td class="r">${rs(sum('lent'))}</td><td class="r">${rs(sum('principal_back'))}</td><td class="r">${rs(sum('interest'))}</td><td class="r">${rs(sum('collected'))}</td><td class="r">${rs(sum('to_collect'))}</td><td class="r">${rs(sum('cash'))}</td></tr></tfoot></table></div>`
       : html`<p class="quiet">No agents yet. Add one, then give them their login ID and password.</p>`}`,
-    mount: el => {
+    mount: (el: HTMLElement) => {
       $('#add', el).onclick = async () => {
-        const r = await sheet({ title: 'Add agent', action: 'Add agent', body: agentFields(), run: v => api('POST', '/agents', v) });
-        if (r) { go('#/agents/' + r.id); toast('Agent added. They can log in now.'); }
+        const r = await sheet({ title: 'Add agent', action: 'Add agent', body: agentFields(), run: v => api<{ id: number }>('POST', '/agents', v) });
+        if (r && r !== true) { go('#/agents/' + r.id); toast('Agent added. They can log in now.'); }
       };
     },
   };
 }
 
-async function agentPage(id) {
-  const { agent: a, loans, cash } = await api('GET', '/agents/' + id);
+async function agentPage(id: string) {
+  const { agent: a, loans, cash } = await api<AgentReply>('GET', '/agents/' + id);
   return {
     body: html`<header class="page"><h1>${a.name}</h1><div class="actions">
         <button class="btn" data-cash="given">Give cash</button><button class="btn" data-cash="returned">Receive cash</button>
@@ -92,13 +95,13 @@ async function agentPage(id) {
       <section><h2>Running loans</h2>${loans.length ? html`<div class="scroll"><table><thead><tr><th>Customer ID</th><th>Borrower</th><th>Day</th><th class="r">Loan</th><th class="r">Pays</th><th class="r">Today</th><th class="r">Collected</th><th class="r">Left to pay</th><th class="r">Behind</th></tr></thead>
         <tbody>${loans.map(l => html`<tr><td class="nowrap">${customerId(l.borrower_id)}</td><td><a href="#/borrowers/${l.borrower_id}">${l.borrower}</a></td><td class="nowrap">${l.kind === 'monthly' ? 'Monthly' : l.term_over ? 'Ended' : `${l.day_no} of ${l.days}`}</td><td class="r">${rs(l.total)}</td><td class="r">${l.kind === 'monthly' ? `${rs(l.monthly)} a month` : `${rs(l.daily)} a day`}</td><td class="r">${l.paid_today ? html`<span class="stamp">${rs(l.paid_today)}</span>` : ''}</td><td class="r">${rs(l.paid)}</td><td class="r">${rs(l.balance)}</td><td class="r">${l.behind ? html`<span class="late">${rs(l.behind)}</span>` : ''}</td></tr>`)}</tbody></table></div>`
         : html`<p class="quiet">No running loans.</p>`}</section>`,
-    mount: el => {
+    mount: (el: HTMLElement) => {
       const again = () => go(location.hash);
       $('#edit', el).onclick = async () => {
         if (await sheet({ title: `Edit ${a.name}`, action: 'Save changes', body: agentFields(a, true), run: v => api('PUT', '/agents/' + id, { ...v, active: v.active === 'on' }) })) { again(); toast('Changes saved.'); }
       };
       el.onclick = async e => {
-        const t = e.target.closest('[data-cash],[data-del]');
+        const t = near(e, '[data-cash],[data-del]');
         if (!t) return;
         if (t.dataset.del) {
           if (await sheet({ title: 'Remove this entry?', danger: true, action: 'Remove entry', body: html`<p>${t.dataset.what} will be removed from ${a.name}’s cash record.</p>`, run: () => api('POST', `/cash/${t.dataset.del}/delete`) })) { again(); toast('Entry removed.'); }
@@ -116,12 +119,12 @@ async function agentPage(id) {
   };
 }
 
-async function reportPage(query) {
+async function reportPage(query: URLSearchParams) {
   const t = todayIST(), from = query.get('from') || t, to = query.get('to') || t, agent = query.get('agent') || '';
   const qs = new URLSearchParams({ from, to, agent });
-  const [{ agents }, r] = await Promise.all([api('GET', '/agents'), api('GET', '/report?' + qs)]);
+  const [{ agents }, r] = await Promise.all([api<AgentsReply>('GET', '/agents'), api<ReportReply>('GET', '/report?' + qs)]);
   const span = from === to ? dmy(from) : `${dmy(from)} to ${dmy(to)}`;
-  const link = (f, u, w) => html`<a class="pick" href="#/report?${new URLSearchParams({ from: f, to: u, agent })}">${w}</a>`;
+  const link = (f: string, u: string, w: string) => html`<a class="pick" href="#/report?${new URLSearchParams({ from: f, to: u, agent })}">${w}</a>`;
   return {
     body: html`<header class="page"><h1>Daily report</h1><div class="actions">
         <a class="btn" href="/api/report.csv?${qs}" download>Download for Excel</a><button class="btn" id="print">Print</button></div></header>
@@ -136,8 +139,8 @@ async function reportPage(query) {
         <tfoot><tr><th colspan="5">${plural(r.count, 'collection')}</th><td class="r">${rs(r.total.principal)}</td><td class="r">${rs(r.total.interest)}</td><td class="r">${rs(r.total.amount)}</td><td></td></tr></tfoot></table></div>
         <p class="quiet">Grand total is everything that borrower has paid on the loan up to that day.${r.count > r.rows.length ? ` Showing the latest ${r.rows.length} of ${r.count}. The Excel file has them all.` : ''} The Excel file also has the address, date of birth, PAN and Aadhaar ending.</p>`
       : html`<p class="quiet">No collections in these dates.</p>`}`,
-    mount: el => {
-      onSubmit($('form', el), async v => {
+    mount: (el: HTMLElement) => {
+      onSubmit($<HTMLFormElement>('form', el), async v => {
         if (v.from > v.to) throw new ApiError(400, { error: 'The From date must be before the To date.', field: 'from' });
         go('#/report?' + new URLSearchParams(v));
       });
@@ -148,14 +151,14 @@ async function reportPage(query) {
 
 // ---------- expenses ----------
 
-const KINDS = [['emi', 'EMI paid'], ['rent', 'Office rent'], ['salary', 'Salary paid'], ['other', 'Other expenses']];
+const KINDS: [ExpenseKind, string][] = [['emi', 'EMI paid'], ['rent', 'Office rent'], ['salary', 'Salary paid'], ['other', 'Other expenses']];
 const kindName = Object.fromEntries(KINDS);
 
-async function expensesPage(query) {
+async function expensesPage(query: URLSearchParams) {
   const t = todayIST(), month = t.slice(0, 8) + '01', from = query.get('from') || month, to = query.get('to') || t;
-  const b = await api('GET', '/expenses?' + new URLSearchParams({ from, to }));
+  const b = await api<ExpensesReply>('GET', '/expenses?' + new URLSearchParams({ from, to }));
   const left = b.all.interest - b.all.expenses, last = addMonths(month, -1);
-  const link = (f, u, w) => html`<a class="pick" href="#/expenses?${new URLSearchParams({ from: f, to: u })}">${w}</a>`;
+  const link = (f: string, u: string, w: string) => html`<a class="pick" href="#/expenses?${new URLSearchParams({ from: f, to: u })}">${w}</a>`;
   return {
     body: html`<header class="page"><h1>Expenses</h1><div class="actions"><button class="btn main" id="add">Add expense</button>
         <a class="btn" href="/api/expenses.csv?${new URLSearchParams({ from, to })}" download>Download for Excel</a><button class="btn" id="print">Print</button></div></header>
@@ -171,9 +174,9 @@ async function expensesPage(query) {
           <tbody>${b.rows.map(x => html`<tr><td class="nowrap">${dmy(x.date)}</td><td>${kindName[x.category]}</td><td>${x.note || ''}</td><td class="r"><b>${rs(x.amount)}</b></td><td class="r"><button class="link" data-del="${x.id}" data-what="${kindName[x.category]}, ${rs(x.amount)} on ${dmy(x.date)}">Remove</button></td></tr>`)}</tbody>
           <tfoot><tr><th colspan="3">Total</th><td class="r">${rs(b.total)}</td><td></td></tr></tfoot></table></div>`
         : html`<p class="quiet">No expenses in these dates.</p>`}</section>`,
-    mount: el => {
+    mount: (el: HTMLElement) => {
       const again = () => go(location.hash);
-      onSubmit($('form', el), async v => {
+      onSubmit($<HTMLFormElement>('form', el), async v => {
         if (v.from > v.to) throw new ApiError(400, { error: 'The From date must be before the To date.', field: 'from' });
         go('#/expenses?' + new URLSearchParams(v));
       });
@@ -194,7 +197,7 @@ async function expensesPage(query) {
         })) { again(); toast('Expense added.'); }
       };
       el.onclick = async e => {
-        const x = e.target.closest('[data-del]');
+        const x = near(e, '[data-del]');
         if (x && await sheet({ title: 'Remove this expense?', danger: true, action: 'Remove expense', body: html`<p>${x.dataset.what}. It will stop counting, and the removal is noted in Settings.</p>`, run: () => api('POST', `/expenses/${x.dataset.del}/delete`) })) { again(); toast('Expense removed.'); }
       };
     },
@@ -203,11 +206,11 @@ async function expensesPage(query) {
 
 // ---------- backup ----------
 
-const istDay = at => new Date(Date.parse(at) + 19800000).toISOString().slice(0, 10);
-const fileSize = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
+const istDay = (at: string) => new Date(Date.parse(at) + 19800000).toISOString().slice(0, 10);
+const fileSize = (n: number) => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
 
 async function backupPage() {
-  const b = await api('GET', '/backups');
+  const b = await api<BackupsReply>('GET', '/backups');
   return {
     body: html`<header class="page"><h1>Backup</h1><div class="actions"><button class="btn main" data-get="">Download backup now</button></div></header>
       ${b.problem ? html`<p class="warn"><b>The automatic backup failed.</b> ${b.problem}</p>` : ''}
@@ -222,9 +225,9 @@ async function backupPage() {
       <section><h2>To put a backup back</h2>
         <ol class="steps"><li>Close the black app window on the office computer.</li><li>In the Sau Din folder, rename the folder “data” to “data-old”.</li><li>Unzip the backup and copy its “data” folder into the Sau Din folder.</li><li>Open Start.bat, log in and check your totals.</li></ol>
         <p class="quiet">Anything entered after that backup was made will be missing. These steps are also inside the zip file.</p></section>`,
-    mount: el => {
+    mount: (el: HTMLElement) => {
       el.onclick = async e => {
-        const t = e.target.closest('[data-get]');
+        const t = near(e, '[data-get]');
         if (!t) return;
         if (/\bSauDinApp\//.test(navigator.userAgent)) return toast('Open the office page in a browser on your computer to download a backup.');
         const name = t.dataset.get;
@@ -240,7 +243,7 @@ async function backupPage() {
 }
 
 async function settingsPage() {
-  const s = await api('GET', '/settings');
+  const s = await api<SettingsReply>('GET', '/settings');
   return {
     body: html`<header class="page"><h1>Settings</h1><div class="actions"><button class="btn" id="pw">Change password</button><button class="btn" id="out">Log out</button></div></header>
       <section><h2>Loan amounts agents can give</h2>
@@ -258,10 +261,10 @@ async function settingsPage() {
           hint: 'The message goes from the phone of whoever collected. They tap Send.' })}
         <div class="actions"><button class="btn main">Save settings</button></div></form></section>
       <section><h2>Recent changes</h2>${s.activity.length ? html`<ul class="rows log">${s.activity.map(a => html`<li><span>${a.action}</span><small>${a.name || ''}, ${new Date(a.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</small></li>`)}</ul>` : html`<p class="quiet">Cancelled entries, password resets and edits will be listed here.</p>`}</section>`,
-    mount: el => {
+    mount: (el: HTMLElement) => {
       $('#pw', el).onclick = passwordSheet;
       $('#out', el).onclick = logOut;
-      onSubmit($('form', el), async v => {
+      onSubmit($<HTMLFormElement>('form', el), async v => {
         if (v.aadhaar_mode === 'last4' && s.full_aadhaar && !(await sheet({
           title: `Erase ${plural(s.full_aadhaar, 'full Aadhaar number')}?`, danger: true, action: 'Erase and save',
           body: html`<p>Only the last 4 digits will remain, and this cannot be undone. Backups made before now still hold the full numbers. The office computer replaces its daily copies within 30 days and its weekly ones within 12 weeks. Delete older files you downloaded yourself.</p>`, run: () => true }))) return;
@@ -270,7 +273,7 @@ async function settingsPage() {
         go('#/settings'); toast('Settings saved.');
       });
       el.onclick = async e => {
-        const kind = e.target.closest('[data-plan]')?.dataset.plan;
+        const kind = near(e, '[data-plan]')?.dataset.plan;
         if (kind) {
           if (await sheet({
             title: kind === 'monthly' ? 'Add a monthly interest loan' : 'Add a daily loan', action: 'Add loan',
@@ -278,15 +281,16 @@ async function settingsPage() {
           })) { go('#/settings'); toast('Loan added to the list.'); }
           return;
         }
-        const t = e.target.closest('[data-del]');
-        if (t) try { await api('POST', `/plans/${t.dataset.del}/delete`); go('#/settings'); toast('Removed. Loans already given do not change.'); } catch (x) { toast(x.message); }
+        const t = near(e, '[data-del]');
+        if (t) try { await api('POST', `/plans/${t.dataset.del}/delete`); go('#/settings'); toast('Removed. Loans already given do not change.'); } catch (x) { toast((x as Error).message); }
       };
     },
   };
 }
 
-export const routes = [
+export const routes: Page[] = [
   [/^\/$/, home, '/'],
+  [/^\/dashboard$/, dashboardPage, '/dashboard'],
   [/^\/agents$/, agentsPage, '/agents'],
   [/^\/agents\/(\d+)$/, agentPage, '/agents'],
   [/^\/borrowers$/, borrowerList, '/borrowers'],
