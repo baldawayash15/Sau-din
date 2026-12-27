@@ -3,7 +3,7 @@
 // This file runs in a service worker, not in a page.
 declare const self: ServiceWorkerGlobalScope;
 
-const CACHE = 'saudin-20';
+const CACHE = 'saudin-21';
 const SHELL = [
   '/',
   '/app.css',
@@ -14,6 +14,7 @@ const SHELL = [
   '/dashboard.js',
   '/agent.js',
   '/manifest.json',
+  '/robots.txt',
   '/icon-192.png',
   '/fonts/anek-devanagari-latin-wdth-normal.woff2',
   '/fonts/anek-devanagari-latin-ext-wdth-normal.woff2',

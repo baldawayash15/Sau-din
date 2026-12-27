@@ -16,6 +16,7 @@ import { open, type Store } from './lib/db.ts';
 import { hashPassword } from './lib/auth.ts';
 import api from './lib/api.ts';
 import seed from './lib/demo.ts';
+import { turnstileKeys, type Turnstile } from './lib/turnstile.ts';
 import type { UserRow } from './lib/types.ts';
 
 interface PublicFile {
@@ -43,6 +44,13 @@ const openBrowser = (url: string) => {
 };
 
 let store: Store;
+let turnstile: Turnstile | null;
+try {
+  turnstile = turnstileKeys(process.env);
+} catch (e) {
+  say('\n  ' + (e as Error).message + '\n');
+  process.exit(1);
+}
 try {
   store = open(dataDir);
 } catch (e) {
@@ -73,15 +81,15 @@ if (args.has('--reset-lender')) {
 async function start() {
   if (demo) await seed(store);
   const setupCode = crypto.randomBytes(4).toString('hex').toUpperCase();
-  const handle = api(store, { demo, setupCode });
+  const handle = api(store, { demo, setupCode, turnstile });
   const files = loadFiles(path.join(import.meta.dirname, 'public'));
 
+  const cloudflare = turnstile ? ' https://challenges.cloudflare.com' : '';
   const HEADERS = {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'same-origin',
-    'Content-Security-Policy':
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    'Content-Security-Policy': `default-src 'self'; script-src 'self'${cloudflare}; frame-src 'self'${cloudflare}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
   };
 
   const server = http.createServer(async (req, res) => {

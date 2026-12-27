@@ -9,6 +9,8 @@ import { DatabaseSync } from 'node:sqlite';
 import * as M from '../lib/money.ts';
 import { verhoeffOk } from '../lib/check.ts';
 import { open } from '../lib/db.ts';
+import api from '../lib/api.ts';
+import { turnstileKeys } from '../lib/turnstile.ts';
 import type { AgentTotals, CashMove, Entry, Expense, LoanView, Plan, SummaryAgent } from '../lib/types.ts';
 
 const PORT = 18321,
@@ -501,6 +503,42 @@ test('switching an agent off logs them out at once', async () => {
 test('password guessing is stopped', async () => {
   for (let i = 0; i < 6; i++) refuse(await stranger('POST', '/login', { login_id: 'owner', password: 'guess' + i }), 401);
   refuse(await stranger('POST', '/login', { login_id: 'owner', password: 'owner-pass-1' }), 429, /Too many/);
+});
+
+test('the bot check guards the login when its keys are set', async t => {
+  assert.equal(turnstileKeys({}), null);
+  assert.throws(() => turnstileKeys({ TURNSTILE_SITE_KEY: 'site' }), /both/);
+  const own = fs.mkdtempSync(path.join(os.tmpdir(), 'saudin-bot-'));
+  const s = open(own);
+  t.after(() => {
+    s.db.close();
+    fs.rmSync(own, { recursive: true, force: true });
+  });
+  const handle = api(s, { demo: false, setupCode: 'CODE', turnstile: turnstileKeys({ TURNSTILE_SITE_KEY: 'site', TURNSTILE_SECRET_KEY: 'secret' }) });
+  const send = (path: string, body: Record<string, unknown> | null, method = 'POST') =>
+    handle({ method, path, query: new URLSearchParams(), body, token: undefined, source: 'x' });
+  await send('/api/setup', { code: 'CODE', business: 'Bot Test', name: 'Owner', login_id: 'owner', password: 'owner-pass-1' });
+  const me = await send('/api/me', null, 'GET');
+  assert.equal((me as { turnstile?: string }).turnstile, 'site');
+  assert.ok(!JSON.stringify(me).includes('secret'));
+
+  // Cloudflare is played by this stand-in, so the test needs no internet.
+  let answer: object | null = { success: true };
+  const calls = t.mock.method(globalThis, 'fetch', async () => {
+    if (!answer) throw new Error('offline');
+    return Response.json(answer);
+  });
+  t.mock.method(console, 'error', () => {});
+  const login = (token?: string) => send('/api/login', { login_id: 'owner', password: 'owner-pass-1', 'cf-turnstile-response': token });
+  await assert.rejects(login(), { status: 403 });
+  assert.equal(calls.mock.callCount(), 0);
+  assert.ok((await login('good')).session);
+  answer = { success: false, 'error-codes': ['timeout-or-duplicate'] };
+  await assert.rejects(login('used'), { status: 403 });
+  answer = { success: false, 'error-codes': ['invalid-input-secret'] };
+  await assert.rejects(login('good'), { status: 503 });
+  answer = null;
+  await assert.rejects(login('good'), { status: 503 });
 });
 
 test('a daily backup opens as a working record', () => {

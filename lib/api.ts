@@ -1,6 +1,7 @@
 import * as C from './check.ts';
 import * as M from './money.ts';
 import * as A from './auth.ts';
+import { proveHuman, type Turnstile } from './turnstile.ts';
 import type { SQLInputValue } from 'node:sqlite';
 import type { Store } from './db.ts';
 import type {
@@ -100,7 +101,7 @@ const notFound: (what: string) => never = what => {
   throw new Problem(404, `${what} not found.`);
 };
 
-export default function api(store: Store, { demo, setupCode }: { demo: boolean; setupCode: string }) {
+export default function api(store: Store, { demo, setupCode, turnstile = null }: { demo: boolean; setupCode: string; turnstile?: Turnstile | null }) {
   const { get, all, run, tx } = store;
   const sessions = A.sessions(store);
   const perSource = A.limiter(6, 10 * 60000);
@@ -336,6 +337,7 @@ export default function api(store: Store, { demo, setupCode }: { demo: boolean; 
         aadhaar_mode: aadhaarMode(),
         today: M.today(),
         receipts: store.setting('receipts', 'ask'),
+        turnstile: turnstile?.siteKey ?? null,
       }),
     ],
 
@@ -383,6 +385,7 @@ export default function api(store: Store, { demo, setupCode }: { demo: boolean; 
         const k = source + '|' + name;
         const wait = Math.max(perSource.wait(k), perUser.wait(name));
         if (wait) throw new Problem(429, `Too many wrong tries. Wait ${wait} minute${wait > 1 ? 's' : ''} and try again.`);
+        if (turnstile) await proveHuman(turnstile, body['cf-turnstile-response']);
         const u = get<UserRow>('SELECT * FROM users WHERE login_id = ?', name);
         const ok = await A.checkPassword(body.password ?? '', u?.pass_hash || A.DUMMY);
         if (!u || !ok) {
