@@ -109,18 +109,60 @@ const cover = (title: string, body: Safe) => {
   return $<HTMLFormElement>('form', root);
 };
 
+// Cloudflare's bot check. It adds its answer to the form as the hidden field cf-turnstile-response.
+interface TurnstileApi {
+  render(el: HTMLElement, options: { sitekey: string; theme: 'light'; size: 'flexible' | 'compact' }): string;
+  reset(id: string): void;
+}
+declare const turnstile: TurnstileApi;
+let turnstileScript: Promise<void> | null = null;
+function loadTurnstile() {
+  return (turnstileScript ??= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    s.onload = () => resolve();
+    s.onerror = () => {
+      turnstileScript = null;
+      s.remove();
+      reject(new Error('Turnstile did not load.'));
+    };
+    document.head.append(s);
+  }));
+}
+/** Shows the check in `el`. The returned function starts it again, because each answer works only once. */
+function botCheck(el: HTMLElement, sitekey: string) {
+  let id: string | undefined;
+  loadTurnstile().then(
+    () => {
+      // The wide box needs 300px, which small phones do not have.
+      if (el.isConnected) id = turnstile.render(el, { sitekey, theme: 'light', size: el.clientWidth < 300 ? 'compact' : 'flexible' });
+    },
+    () => fill(el, html`<p class="note" role="alert">The security check did not load. Check the internet and reload the page.</p>`),
+  );
+  return () => {
+    if (id !== undefined) turnstile.reset(id);
+  };
+}
+
 function loginScreen() {
-  const { business, demo } = session.me;
+  const { business, demo, turnstile: sitekey } = session.me;
   const f = cover(
     business,
     html`
     ${field({ name: 'login_id', label: 'Login ID', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' })}
     ${field({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
+    ${sitekey ? html`<div id="bot-check"></div>` : ''}
     <div class="actions"><button class="btn main">Log in</button></div>
     ${demo ? html`<p class="note">Demo data. Log in as <b>lender</b> to see the office, or <b>ravi</b> to see an agent’s phone. The password for both is <b>demo1234</b>.</p>` : ''}${changeAddress()}`,
   );
+  const checkAgain = sitekey ? botCheck($('#bot-check', f), sitekey) : () => {};
   onSubmit(f, async d => {
-    await api('POST', '/login', d);
+    try {
+      await api('POST', '/login', d);
+    } catch (e) {
+      checkAgain();
+      throw e;
+    }
     history.replaceState(null, '', '#/');
     await boot();
   });

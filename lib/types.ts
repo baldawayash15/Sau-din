@@ -173,6 +173,8 @@ export interface MeReply {
   aadhaar_mode: string;
   today: string;
   receipts: string;
+  /** The public Turnstile key, or null when the login has no bot check. */
+  turnstile: string | null;
 }
 export interface BackupState {
   last_download: string | null;

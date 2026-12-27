@@ -6,6 +6,10 @@ services:
   app:
     build: .
     restart: unless-stopped
+    environment:
+      # Optional bot check on the login screen. Put both keys in .env, or neither.
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
     volumes:
       - ./data:/data
   web:
